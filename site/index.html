@@ -1185,7 +1185,9 @@ body:not(.tvmode) .drawer{top:56px!important}
 @media (max-width:640px){body:not(.tvmode) .drawer{top:auto!important;height:min(92vh,calc(100vh - 64px))}}
 .ini-gq a{color:inherit;font-weight:600;text-decoration:underline;text-underline-offset:3px}.ini-gq.forte a{color:#ffb4a8}.ini-gq a::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--warn);margin-right:8px}.ini-gq.forte a::before{background:var(--crit)}
 .veic{font-weight:600;white-space:nowrap}.veic.dois{color:var(--crit)}
-.conj{display:block;font-size:13px;margin-top:2px;color:var(--muted)}.conj .lnk{font-size:13px;font-weight:600}
+.cnum{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px}
+.conj{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:8px;font-size:15px;font-weight:600;color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);border:1px solid color-mix(in srgb,var(--accent) 40%,transparent)}
+.conj .lnk{font-size:15px;font-weight:700;color:inherit}
 .docs.gq.ok{border-color:color-mix(in srgb,var(--ok) 45%,var(--line))}
 .gqok{color:var(--ok);font-weight:600}
 .gqform{display:grid;gap:8px;margin-top:6px}.gqform textarea{font:inherit;font-size:14px;padding:8px 10px;border:1px solid var(--line-forte);border-radius:8px;background:var(--surface);color:var(--fg);min-height:56px}
@@ -3352,7 +3354,7 @@ function renderDrawerInfo(){
   box.innerHTML=`<div class="facts">
       <div><span class="label">Status</span><span class="v"><span class="pill" style="${cv(r.cod)}">${ST[r.cod].nome}</span></span></div>
       <div><span class="label">Alerta</span><span class="v alert" style="${av(r)}">${r.alerta}</span></div>
-      <div><span class="label">Envio</span><span class="v mono">${r.envio?esc(r.envio):'<span class="small">sem envio</span>'}</span>${r.envio?`<span class="small">${envTot(allRows.filter(x=>x.envio===r.envio))}</span>`:""}${(()=>{const cj=r.envio&&r.cod!==0?allRows.filter(x=>x.envio===r.envio&&x.id!==r.id&&x.cod!==0):[];return cj.length?`<span class="conj">Conjugada: ${cj.map(x=>`<button class="lnk mono" data-open="${esc(x.id)}" aria-label="Abrir a carga ${esc(x.carga)}">${esc(x.carga)}</button>`).join(", ")}</span>`:"";})()}${podeAgendar()&&aberta(r)?`<button class="lnk small" data-agenv="${esc(r.envio)}" data-agid="${esc(r.id)}">${r.envio?"Reagendar ou tirar do envio":"Agendar envio"}</button>`:""}</div>
+      <div><span class="label">Envio</span><span class="v mono">${r.envio?esc(r.envio):'<span class="small">sem envio</span>'}</span>${r.envio?`<span class="small">${envTot(allRows.filter(x=>x.envio===r.envio))}</span>`:""}${podeAgendar()&&aberta(r)?`<button class="lnk small" data-agenv="${esc(r.envio)}" data-agid="${esc(r.id)}">${r.envio?"Reagendar ou tirar do envio":"Agendar envio"}</button>`:""}</div>
       <div><span class="label">Galpão</span><span class="v">${esc(r.galpao)||"—"}</span></div>
       <div><span class="label">Loja destino</span><span class="v mono">${esc(r.loja)||"—"}</span></div>
       <div><span class="label">Cronograma (entra em produção)</span><span class="v mono">${brA(r.lim)} ${wdS(r.lim)}${r.cod===1?" · "+prazoTxt(r.duLim):""}</span></div>
@@ -3403,7 +3405,7 @@ function renderDrawer(){
       ${(online?podeP("base"):canAdmin)?(dConfirmDel?`<div class="confirm"><b>Excluir a carga ${esc(r.carga)} do painel?</b><span class="small">O histórico dela também some. Use só para lançamentos errados; para carga que não vai sair, prefira o status Cancelada.</span><div class="actions"><button class="btn danger" id="ddel2">Excluir definitivamente</button><button class="btn ghost" id="ddelno">Manter</button></div></div>`:`<div><button class="btn danger sm" id="ddel">Excluir carga</button></div>`):""}
     </section>`:`<p class="small">Você tem acesso só de leitura a este painel.</p>`;
   $("#drawer").innerHTML=`<div class="shade" data-close="1"></div><aside class="drawer" role="dialog" aria-modal="true" aria-label="Carga ${esc(r.carga)}"><div class="dw">
-    <div class="dhead"><div><span class="label">Carga</span><div class="c">${esc(r.carga)}</div><span class="small">${r.envio?"Envio "+esc(r.envio):"Sem envio"}${r.galpao?" · Galpão "+esc(r.galpao):""}${r.loja?" · Loja "+esc(r.loja):""}</span></div><button class="x" data-close="1" aria-label="Fechar">×</button></div>
+    <div class="dhead"><div><span class="label">Carga</span><div class="cnum"><div class="c">${esc(r.carga)}</div>${(()=>{const cj=r.envio&&r.cod!==0?allRows.filter(x=>x.envio===r.envio&&x.id!==r.id&&x.cod!==0):[];return cj.length?`<span class="conj">Conjugada: ${cj.map(x=>`<button class="lnk mono" data-open="${esc(x.id)}" aria-label="Abrir a carga ${esc(x.carga)}">${esc(x.carga)}</button>`).join(", ")}</span>`:"";})()}</div><span class="small">${r.envio?"Envio "+esc(r.envio):"Sem envio"}${r.galpao?" · Galpão "+esc(r.galpao):""}${r.loja?" · Loja "+esc(r.loja):""}</span></div><button class="x" data-close="1" aria-label="Fechar">×</button></div>
     <div id="dinfo" style="display:grid;gap:18px"></div>
     <div id="dmot"></div>
     ${online&&window.PAINEL_EXT&&PAINEL_EXT.comentarios?`<div id="dcom"></div>`:""}
