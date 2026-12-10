@@ -6,7 +6,7 @@
 "use strict";
 const CFG=window.PAINEL_SUPABASE||{};
 const CHAVE_CFG={"config/geral":"geral","meta/base":"meta_base"};
-const PERFIL_NOME={master:"Administrador Master",admin:"Administrador",operador:"Operador",leitura:"Visualizador",personalizado:"Personalizado"};
+const PERFIL_NOME={master:"Administrador Master",admin:"Administrador",operador:"Operador",leitura:"Visualizador",qualidade:"Qualidade (G.Q)",personalizado:"Personalizado"};
 /* permissões: cada perfil tem a sua lista (o Master pode tudo). O banco confere as mesmas regras antes de gravar. */
 const PERMS=[
   ["Cargas",[["etapa","Mudar a etapa das cargas"],["rf","Marcar e desmarcar R.F. informado"],["editar","Editar os dados da carga (envio, galpão, agenda, paletes, observação)"],["comentar","Comentar nas cargas"],["motivo","Escolher o motivo de atraso"]]],
@@ -16,10 +16,12 @@ const PERMS=[
 const PERM_KEYS=PERMS.flatMap(([,l])=>l.map(x=>x[0]));
 const PERM_PADRAO={admin:Object.fromEntries(PERM_KEYS.map(k=>[k,true])),
   operador:Object.fromEntries(PERM_KEYS.map(k=>[k,["etapa","rf","comentar","motivo","exportar","ocorrencia","alertas"].includes(k)])),
-  leitura:Object.fromEntries(PERM_KEYS.map(k=>[k,k==="exportar"]))};
+  leitura:Object.fromEntries(PERM_KEYS.map(k=>[k,k==="exportar"])),
+  qualidade:Object.fromEntries(PERM_KEYS.map(k=>[k,k==="exportar"]))};
 const PERM_SO_TELA=["exportar","alertas"];
 function permsDe(perfil,matriz,propria){ if(perfil==="master") return Object.fromEntries(PERM_KEYS.map(k=>[k,true]));
   if(perfil==="personalizado") return Object.fromEntries(PERM_KEYS.map(k=>[k,!!(propria&&propria[k])]));
+  if(perfil==="qualidade") return {...PERM_PADRAO.qualidade};
   const m=Object.assign({},PERM_PADRAO[perfil]||{},(matriz||{})[perfil]||{}); return Object.fromEntries(PERM_KEYS.map(k=>[k,!!m[k]])); }
 const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const brA=s=>{if(!s)return "—";const [y,m,d]=String(s).slice(0,10).split("-");return d+"/"+m+"/"+y;};
@@ -39,6 +41,7 @@ function docDe(r){
   return {envio:r.envio||"",carga:r.carga,galpao:r.galpao||"",loja:r.loja||"",rot:r.rot||"",agenda:r.agenda||"",
     volume:(typeof r.volume==="number"?r.volume:null),pbr:(typeof r.pbr==="number"?r.pbr:null),chep:(typeof r.chep==="number"?r.chep:null),rfInfo:r.rf_info&&r.rf_info.em?r.rf_info:null,motivoAtraso:r.motivo_atraso&&r.motivo_atraso.motivo?r.motivo_atraso:null,
     unidades:(typeof r.unidades==="number"?r.unidades:null),itens:r.itens&&Array.isArray(r.itens.lista)?r.itens:null,
+    validacaoGq:r.validacao_gq&&r.validacao_gq.em?r.validacao_gq:null,
     obs:r.obs||"",status:(typeof r.status==="number"?r.status:1),
     hist:Array.isArray(r.hist)?r.hist:[],criadoEm:r.criado_em||"",atualizadoEm:r.atualizado_em||"",atualizadoPor:r.atualizado_por||null};
 }
@@ -51,12 +54,14 @@ const CAMPOS={envio:v=>String(v==null?"":v),carga:v=>String(v==null?"":v),galpao
   motivoAtraso:v=>v&&v.motivo?{motivo:String(v.motivo).slice(0,80),texto:String(v.texto||"").slice(0,200),em:String(v.em||""),por:v.por||null,porNome:v.porNome||""}:null,
   unidades:v=>(v===null||v===undefined||v==="")?null:(Number.isFinite(Number(v))&&Number(v)>=0?Math.round(Number(v)):null),
   itens:v=>v&&Array.isArray(v.lista)?{em:String(v.em||"").slice(0,10),lista:v.lista.slice(0,500).map(x=>({l:String(x.l||"").slice(0,10),sku:String(x.sku||"").slice(0,30),ped:Math.round(Number(x.ped)||0),aj:Math.round(Number(x.aj)||0),p:x.p==null?null:Math.ceil(Number(x.p)||0)}))}:null,
+  validacaoGq:v=>v&&v.em?{em:String(v.em),por:v.por||null,nome:String(v.nome||"").slice(0,80),obs:String(v.obs||"").slice(0,300)}:null,
   obs:v=>String(v==null?"":v),status:v=>Number(v),hist:v=>Array.isArray(v)?v:[]};
 function linhaDe(d,completa){
   const o={};
-  Object.keys(CAMPOS).forEach(k=>{ if(Object.prototype.hasOwnProperty.call(d,k)) o[k]=CAMPOS[k](d[k]); else if(completa&&k!=="motivoAtraso") o[k]=CAMPOS[k](k==="status"?1:undefined); });
+  Object.keys(CAMPOS).forEach(k=>{ if(Object.prototype.hasOwnProperty.call(d,k)) o[k]=CAMPOS[k](d[k]); else if(completa&&k!=="motivoAtraso"&&k!=="validacaoGq") o[k]=CAMPOS[k](k==="status"?1:undefined); });
   if("rfInfo" in o){o.rf_info=o.rfInfo;delete o.rfInfo;}
   if("motivoAtraso" in o){o.motivo_atraso=o.motivoAtraso;delete o.motivoAtraso;}
+  if("validacaoGq" in o){o.validacao_gq=o.validacaoGq;delete o.validacaoGq;}
   return o;
 }
 
@@ -514,6 +519,9 @@ function criarExt(sb,info){
     const semPal=ativas.filter(m=>m.semPal);
     return {c,saldo,proj,env,ret,chep,ult,ultQ,dias:ult?diasEntre(ult,hoje):null,nivel,mes,futuros,cruzaAviso,cruzaLimite,todos,semPal,pct:env?Math.round(100*ret/env):null};
   }
+  const ultEd=m=>Array.isArray(m.edicoes)&&m.edicoes.length?m.edicoes[m.edicoes.length-1]:null;
+  function edTxt(m){const e=ultEd(m), a=e.antes||{}; const ant=[]; if(a.pbr!=null)ant.push(a.pbr+" PBR"); if(a.chep)ant.push(a.chep+" CHEP"); if(a.dia)ant.push("em "+brA(a.dia).slice(0,5));
+    return `Editado em ${dtHora(e.em)}${e.por_nome?" por "+esc(e.por_nome):""}${ant.length?" · antes: "+esc(ant.join(" ")):""}${m.edicoes.length>1?` · ${m.edicoes.length} edições`:""}`;}
   function vPaletes(){
     if(!E.pal.ok) return `<p class="small">Carregando os paletes…</p>`;
     const p=calcPal(), c=p.c, pct=Math.min(100,Math.round(100*Math.max(0,p.saldo)/c.limite)), q=busca();
@@ -554,8 +562,10 @@ function criarExt(sb,info){
     <section class="sec"><div class="och"><h2>Movimentos</h2><span class="sp"></span><div class="chips">${[["todos","Todos"],["envio","Envios"],["retorno","Retornos"]].map(([k,n])=>`<button class="chip" data-palf="${k}" aria-pressed="${E.pal.filtro===k}">${n}</button>`).join("")}</div></div>
       <div class="tablebox"><table class="t hist"><thead><tr><th>Data</th><th>Movimento</th><th class="num">PBR</th><th class="num">CHEP</th><th>Carga / envio</th><th>Origem</th><th></th></tr></thead><tbody>
       ${lista.slice(0,E.pal.verTodos?2000:30).map(m=>`<tr><td class="mono">${brA(m.dia)}</td><td>${m.tipo==="envio"?(m.dia>hojeIso()?'<span class="small">Agendado</span>':"Enviado"):"<b>Retorno</b>"}</td><td class="num mono">${m.tipo==="envio"&&m.semPal?'<span class="small">—</span>':m.pbr}</td><td class="num mono">${m.chep||0}</td>
-        <td class="mono">${m.carga?(m.origem==="carga"?`<button class="lnk" data-open="${esc(m.id)}">${esc(m.carga)}</button>`:esc(m.carga)):""}${m.envio?` <span class="small">envio ${esc(m.envio)}</span>`:""}${m.obs&&m.origem!=="planilha"?`<div class="small">${esc(m.obs)}</div>`:""}</td>
-        <td class="small">${origem(m)}${m.por_nome?" · "+esc(m.por_nome):""}</td><td>${master&&m.tipo==="retorno"&&m.origem==="painel"?`<button class="btn danger sm" data-paldel="${esc(m.id)}">Excluir</button>`:""}</td></tr>`).join("")||`<tr><td colspan="7" class="empty">Nenhum movimento${q?" para esta busca":""}.</td></tr>`}
+        <td class="mono">${m.carga?(m.origem==="carga"?`<button class="lnk" data-open="${esc(m.id)}">${esc(m.carga)}</button>`:esc(m.carga)):""}${m.envio?` <span class="small">envio ${esc(m.envio)}</span>`:""}${m.obs&&(m.origem!=="planilha"||ultEd(m))?`<div class="small">${esc(m.obs)}</div>`:""}${ultEd(m)?`<div class="small paled">${edTxt(m)}</div>`:""}</td>
+        <td class="small">${origem(m)}${m.por_nome?" · "+esc(m.por_nome):""}</td><td class="palacts">${master&&m.tipo==="retorno"&&m.id&&m.origem!=="carga"?`<button class="btn ghost sm" data-paledit="${esc(m.id)}">Editar</button>`:""}${master&&m.tipo==="retorno"&&m.origem==="painel"?`<button class="btn danger sm" data-paldel="${esc(m.id)}">Excluir</button>`:""}</td></tr>
+        ${E.pal.editando===m.id?`<tr class="paledrow"><td colspan="7"><form class="paledform" data-paledform="${esc(m.id)}" novalidate><div class="fgrid"><label>Dia do retorno<input type="date" name="dia" value="${esc(m.dia)}" max="${hojeIso()}"></label><label>PBR devolvidos<input type="number" name="pbr" min="0" step="1" inputmode="numeric" value="${esc(m.pbr)}"></label><label>CHEP devolvidos<input type="number" name="chep" min="0" step="1" inputmode="numeric" value="${esc(m.chep||0)}"></label><label>Observação<input type="text" name="obs" maxlength="200" value="${esc(m.obs||"")}" placeholder="Ex.: recebidos 240; 85 quebrados e 25 descartáveis"></label></div>
+          <div class="msg" role="alert">${esc(E.msg.paled||"")}</div><div class="mfoot"><span class="small">A mudança fica registrada: quem editou, quando e o que era antes.</span><button type="button" class="btn ghost sm" data-paledno>Cancelar</button><button class="btn sm" type="submit">Salvar retorno</button></div></form></td></tr>`:""}`).join("")||`<tr><td colspan="7" class="empty">Nenhum movimento${q?" para esta busca":""}.</td></tr>`}
       </tbody></table></div>${lista.length>30&&!E.pal.verTodos?`<button class="btn ghost sm" data-paltodos>Ver todos os ${lista.length}</button>`:""}
       <p class="small">Histórico até ${brA(new Date(Date.parse(c.corte+"T12:00:00Z")-864e5).toISOString().slice(0,10))} veio da planilha Paletes_Indicadores. A partir de ${brA(c.corte)}, os envios vêm das cargas do painel (coluna PBR), na data da agenda.</p></section>`;
   }
@@ -586,7 +596,7 @@ function criarExt(sb,info){
     </div>`:""}
     ${aba==="regras"?`<section class="sec"><h2>Código do time <span class="ctag mini">criação de conta</span></h2><p class="small">É o código que a pessoa digita para criar a conta. Ao trocar, o antigo para de funcionar (quem já tem conta continua entrando).</p>
       <form class="acrow" data-codigo><input type="text" name="v" placeholder="Ex.: TIME2026" maxlength="40" autocomplete="off" style="text-transform:uppercase"><button class="btn sm" type="submit">Trocar código</button></form><div class="msg" role="status">${esc(E.msg.codigo||"")}</div></section>
-    <section class="sec"><h2>Regras do painel</h2><p class="small">Entrar no cronograma <b>${esc(g.regraDias??3)} dias úteis</b> antes da agenda · R.F. sem prazo (informe em qualquer dia antes do cronograma) · <b>${(g.feriadosExtras||[]).length}</b> feriados locais cadastrados. Muda quem tem a permissão de regras.</p><button class="btn ghost sm" data-regras>Editar regras e feriados</button></section>
+    <section class="sec"><h2>Regras do painel</h2><p class="small">Entra em produção <b>${esc(g.regraDias??3)} dias úteis</b> antes da agenda · R.F. até o cronograma · veículo: Truck até ${esc((g.veic||{}).truck??18)}, Truckão até ${esc((g.veic||{}).truckao??22)}, Carreta até ${esc((g.veic||{}).carreta??30)} paletes · <b>${(g.feriadosExtras||[]).length}</b> feriados locais cadastrados. Muda quem tem a permissão de regras.</p><button class="btn ghost sm" data-regras>Editar regras e feriados</button></section>
     <section class="sec"><h2>E-mails automáticos</h2><p class="small">Saem sozinhos pelo servidor, até 15 minutos depois do horário escolhido, mesmo com o site fechado. Até 20 e-mails por envio; o plano gratuito do Brevo permite 300 e-mails por dia.</p>
       <div class="secgrid">
       <form class="mail" data-mail="diario"><h3>Resumo do dia</h3><p class="small">O que vence no dia (entrar no cronograma, expedir), as cargas com R.F. pendente, o que está atrasado e as ocorrências abertas.</p>
@@ -628,10 +638,10 @@ function criarExt(sb,info){
         <div class="mfoot"><button type="button" class="btn ghost sm" data-pexclcancel>Cancelar</button><button class="btn danger sm" type="submit">Excluir conta</button></div></form></td></tr>`;
     return `<section class="sec"><div class="och"><h2>Pessoas</h2><span class="sp"></span>
       <div class="chips" role="group" aria-label="Filtrar pessoas">${[["todas","Todas",E.perfis.length],["ativas","Ativas",nAt],["bloqueadas","Bloqueadas",nBl]].map(([k,n,q])=>`<button type="button" class="chip" data-pesf="${k}" aria-pressed="${f===k}">${n} (${q})</button>`).join("")}</div></div>
-      <p class="small">Conta nova entra como <b>Visualizador</b>. Troque o perfil aqui; o que cada perfil pode fazer fica em <b>Permissões</b>.</p>
+      <p class="small">Conta nova entra como <b>Visualizador</b>. Troque o perfil aqui; o que cada perfil pode fazer fica em <b>Permissões</b>. O perfil <b>Qualidade (G.Q)</b> vê o painel só para consulta, valida as cargas na aba Validação G.Q e é o único que recebe os avisos de validação.</p>
       <div class="tablebox"><table class="t pest"><thead><tr><th>Pessoa</th><th>Perfil</th><th>Equipe</th><th>Função</th><th>Situação</th><th><span class="sr-only">Ações</span></th></tr></thead><tbody>
       ${lista.length?lista.map(p=>`<tr class="${p.bloqueado?"blq":""}"><td><span class="pav2" aria-hidden="true">${esc(iniciais(p.usuario))}</span><b>${esc(p.usuario)}</b>${p.id===eu?' <span class="ctag mini">você</span>':""}</td>
-        <td>${p.perfil==="master"?"<b>Administrador Master</b>":`<select data-pperfil="${esc(p.id)}" aria-label="Perfil de ${esc(p.usuario)}">${["admin","operador","leitura","personalizado"].map(n=>`<option value="${n}" ${p.perfil===n?"selected":""}>${PERFIL_NOME[n]}</option>`).join("")}</select>`}</td>
+        <td>${p.perfil==="master"?"<b>Administrador Master</b>":`<select data-pperfil="${esc(p.id)}" aria-label="Perfil de ${esc(p.usuario)}">${["admin","operador","leitura","qualidade","personalizado"].map(n=>`<option value="${n}" ${p.perfil===n?"selected":""}>${PERFIL_NOME[n]}</option>`).join("")}</select>`}</td>
         <td>${sel(c.equipes,p.equipe||"",`data-pequipe="${esc(p.id)}" aria-label="Equipe de ${esc(p.usuario)}"`)}</td>
         <td>${sel(c.funcoes,p.funcao||"",`data-pfuncao="${esc(p.id)}" aria-label="Função de ${esc(p.usuario)}"`)}</td>
         <td><span class="sit ${p.bloqueado?"blq":"ok"}">${p.bloqueado?"Bloqueada":"Ativa"}</span></td>
@@ -715,6 +725,8 @@ function criarExt(sb,info){
       const pf=t.closest("[data-palf]"); if(pf){E.pal.filtro=pf.dataset.palf;desenhar("paletes");return;}
       if(t.closest("[data-paltodos]")){E.pal.verTodos=true;desenhar("paletes");return;}
       if(t.closest("[data-palcfg]")){E.pal.cfgAberta=!E.pal.cfgAberta;E.msg.palcfg="";desenhar("paletes");return;}
+      const pe=t.closest("[data-paledit]"); if(pe){E.pal.editando=E.pal.editando===pe.dataset.paledit?null:pe.dataset.paledit;E.msg.paled="";desenhar("paletes");return;}
+      if(t.closest("[data-paledno]")){E.pal.editando=null;E.msg.paled="";desenhar("paletes");return;}
       const pd=t.closest("[data-paldel]"); if(pd){ if(pd.dataset.conf!=="1"){pd.dataset.conf="1";pd.textContent="Confirmar";return;}
         const {error}=await sb.from("paletes_mov").delete().eq("id",pd.dataset.paldel); if(error)API().toast&&API().toast("Não foi possível excluir: "+error.message,true); else {API().toast&&API().toast("Retorno excluído.");carregarPaletes();} return;}
       if(t.closest("[data-teamsteste]")){E.msg.teams="Enviando teste…";desenhar("cadastro");try{await fnResumo({acao:"teams_teste"});E.msg.teams="Teste enviado. Confira o canal do Teams.";}catch(err){E.msg.teams="Não foi possível: "+err.message;}desenhar("cadastro");return;}
@@ -751,6 +763,13 @@ function criarExt(sb,info){
         const {error}=await sb.from("paletes_mov").insert({tipo:"retorno",dia:f.dia.value,pbr,chep,obs:f.obs.value.trim()});
         if(error){bt.disabled=false;E.msg.pal="Não foi possível registrar: "+(erroPerm(error).code==="invalid_argument"?"seu perfil só visualiza.":error.message);desenhar("paletes");return;}
         E.msg.pal=""; f.reset(); await carregarPaletes(); API().toast&&API().toast(`Retorno de ${pbr} PBR registrado em ${brA(f.dia.value||hojeIso())}. O saldo já foi atualizado.`);return;}
+      if(f.matches("[data-paledform]")){const id=f.dataset.paledform; const n=x=>{const v=String(x||"").trim();return v===""?0:Number(v);}; const pbr=n(f.pbr.value), chep=n(f.chep.value);
+        if(!(Number.isInteger(pbr)&&pbr>=0&&Number.isInteger(chep)&&chep>=0)||pbr+chep===0){E.msg.paled="Informe quantos paletes voltaram (número inteiro).";desenhar("paletes");return;}
+        if(!f.dia.value||f.dia.value>hojeIso()){E.msg.paled="Informe o dia do retorno (hoje ou antes).";desenhar("paletes");return;}
+        const bt=f.querySelector('button[type="submit"]'); bt.disabled=true;
+        const {error}=await sb.from("paletes_mov").update({dia:f.dia.value,pbr,chep,obs:f.obs.value.trim()}).eq("id",id).eq("tipo","retorno");
+        if(error){bt.disabled=false;E.msg.paled="Não foi possível salvar: "+(erroPerm(error).code==="invalid_argument"?"só o Administrador Master edita retornos.":error.message);desenhar("paletes");return;}
+        E.pal.editando=null;E.msg.paled=""; await carregarPaletes(); API().toast&&API().toast(`Retorno atualizado: ${pbr} PBR em ${brA(f.dia.value)}. O saldo já foi recalculado.`);return;}
       if(f.matches("[data-palcfgform]")){const lim=parseInt(f.limite.value,10), av=parseInt(f.aviso.value,10); const lista=emailsDe(f.destinatarios.value), ruins=lista.filter(x=>!emailOk(x));
         if(!(lim>0)||!(av>0)||av>lim){E.msg.palcfg="O aviso precisa ser um número menor ou igual ao limite.";desenhar("paletes");return;}
         if(ruins.length){E.msg.palcfg="E-mail inválido: "+ruins.join(", ");desenhar("paletes");return;}

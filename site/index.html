@@ -21,7 +21,7 @@
 "use strict";
 const CFG=window.PAINEL_SUPABASE||{};
 const CHAVE_CFG={"config/geral":"geral","meta/base":"meta_base"};
-const PERFIL_NOME={master:"Administrador Master",admin:"Administrador",operador:"Operador",leitura:"Visualizador",personalizado:"Personalizado"};
+const PERFIL_NOME={master:"Administrador Master",admin:"Administrador",operador:"Operador",leitura:"Visualizador",qualidade:"Qualidade (G.Q)",personalizado:"Personalizado"};
 /* permissões: cada perfil tem a sua lista (o Master pode tudo). O banco confere as mesmas regras antes de gravar. */
 const PERMS=[
   ["Cargas",[["etapa","Mudar a etapa das cargas"],["rf","Marcar e desmarcar R.F. informado"],["editar","Editar os dados da carga (envio, galpão, agenda, paletes, observação)"],["comentar","Comentar nas cargas"],["motivo","Escolher o motivo de atraso"]]],
@@ -31,10 +31,12 @@ const PERMS=[
 const PERM_KEYS=PERMS.flatMap(([,l])=>l.map(x=>x[0]));
 const PERM_PADRAO={admin:Object.fromEntries(PERM_KEYS.map(k=>[k,true])),
   operador:Object.fromEntries(PERM_KEYS.map(k=>[k,["etapa","rf","comentar","motivo","exportar","ocorrencia","alertas"].includes(k)])),
-  leitura:Object.fromEntries(PERM_KEYS.map(k=>[k,k==="exportar"]))};
+  leitura:Object.fromEntries(PERM_KEYS.map(k=>[k,k==="exportar"])),
+  qualidade:Object.fromEntries(PERM_KEYS.map(k=>[k,k==="exportar"]))};
 const PERM_SO_TELA=["exportar","alertas"];
 function permsDe(perfil,matriz,propria){ if(perfil==="master") return Object.fromEntries(PERM_KEYS.map(k=>[k,true]));
   if(perfil==="personalizado") return Object.fromEntries(PERM_KEYS.map(k=>[k,!!(propria&&propria[k])]));
+  if(perfil==="qualidade") return {...PERM_PADRAO.qualidade};
   const m=Object.assign({},PERM_PADRAO[perfil]||{},(matriz||{})[perfil]||{}); return Object.fromEntries(PERM_KEYS.map(k=>[k,!!m[k]])); }
 const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const brA=s=>{if(!s)return "—";const [y,m,d]=String(s).slice(0,10).split("-");return d+"/"+m+"/"+y;};
@@ -54,6 +56,7 @@ function docDe(r){
   return {envio:r.envio||"",carga:r.carga,galpao:r.galpao||"",loja:r.loja||"",rot:r.rot||"",agenda:r.agenda||"",
     volume:(typeof r.volume==="number"?r.volume:null),pbr:(typeof r.pbr==="number"?r.pbr:null),chep:(typeof r.chep==="number"?r.chep:null),rfInfo:r.rf_info&&r.rf_info.em?r.rf_info:null,motivoAtraso:r.motivo_atraso&&r.motivo_atraso.motivo?r.motivo_atraso:null,
     unidades:(typeof r.unidades==="number"?r.unidades:null),itens:r.itens&&Array.isArray(r.itens.lista)?r.itens:null,
+    validacaoGq:r.validacao_gq&&r.validacao_gq.em?r.validacao_gq:null,
     obs:r.obs||"",status:(typeof r.status==="number"?r.status:1),
     hist:Array.isArray(r.hist)?r.hist:[],criadoEm:r.criado_em||"",atualizadoEm:r.atualizado_em||"",atualizadoPor:r.atualizado_por||null};
 }
@@ -66,12 +69,14 @@ const CAMPOS={envio:v=>String(v==null?"":v),carga:v=>String(v==null?"":v),galpao
   motivoAtraso:v=>v&&v.motivo?{motivo:String(v.motivo).slice(0,80),texto:String(v.texto||"").slice(0,200),em:String(v.em||""),por:v.por||null,porNome:v.porNome||""}:null,
   unidades:v=>(v===null||v===undefined||v==="")?null:(Number.isFinite(Number(v))&&Number(v)>=0?Math.round(Number(v)):null),
   itens:v=>v&&Array.isArray(v.lista)?{em:String(v.em||"").slice(0,10),lista:v.lista.slice(0,500).map(x=>({l:String(x.l||"").slice(0,10),sku:String(x.sku||"").slice(0,30),ped:Math.round(Number(x.ped)||0),aj:Math.round(Number(x.aj)||0),p:x.p==null?null:Math.ceil(Number(x.p)||0)}))}:null,
+  validacaoGq:v=>v&&v.em?{em:String(v.em),por:v.por||null,nome:String(v.nome||"").slice(0,80),obs:String(v.obs||"").slice(0,300)}:null,
   obs:v=>String(v==null?"":v),status:v=>Number(v),hist:v=>Array.isArray(v)?v:[]};
 function linhaDe(d,completa){
   const o={};
-  Object.keys(CAMPOS).forEach(k=>{ if(Object.prototype.hasOwnProperty.call(d,k)) o[k]=CAMPOS[k](d[k]); else if(completa&&k!=="motivoAtraso") o[k]=CAMPOS[k](k==="status"?1:undefined); });
+  Object.keys(CAMPOS).forEach(k=>{ if(Object.prototype.hasOwnProperty.call(d,k)) o[k]=CAMPOS[k](d[k]); else if(completa&&k!=="motivoAtraso"&&k!=="validacaoGq") o[k]=CAMPOS[k](k==="status"?1:undefined); });
   if("rfInfo" in o){o.rf_info=o.rfInfo;delete o.rfInfo;}
   if("motivoAtraso" in o){o.motivo_atraso=o.motivoAtraso;delete o.motivoAtraso;}
+  if("validacaoGq" in o){o.validacao_gq=o.validacaoGq;delete o.validacaoGq;}
   return o;
 }
 
@@ -529,6 +534,9 @@ function criarExt(sb,info){
     const semPal=ativas.filter(m=>m.semPal);
     return {c,saldo,proj,env,ret,chep,ult,ultQ,dias:ult?diasEntre(ult,hoje):null,nivel,mes,futuros,cruzaAviso,cruzaLimite,todos,semPal,pct:env?Math.round(100*ret/env):null};
   }
+  const ultEd=m=>Array.isArray(m.edicoes)&&m.edicoes.length?m.edicoes[m.edicoes.length-1]:null;
+  function edTxt(m){const e=ultEd(m), a=e.antes||{}; const ant=[]; if(a.pbr!=null)ant.push(a.pbr+" PBR"); if(a.chep)ant.push(a.chep+" CHEP"); if(a.dia)ant.push("em "+brA(a.dia).slice(0,5));
+    return `Editado em ${dtHora(e.em)}${e.por_nome?" por "+esc(e.por_nome):""}${ant.length?" · antes: "+esc(ant.join(" ")):""}${m.edicoes.length>1?` · ${m.edicoes.length} edições`:""}`;}
   function vPaletes(){
     if(!E.pal.ok) return `<p class="small">Carregando os paletes…</p>`;
     const p=calcPal(), c=p.c, pct=Math.min(100,Math.round(100*Math.max(0,p.saldo)/c.limite)), q=busca();
@@ -569,8 +577,10 @@ function criarExt(sb,info){
     <section class="sec"><div class="och"><h2>Movimentos</h2><span class="sp"></span><div class="chips">${[["todos","Todos"],["envio","Envios"],["retorno","Retornos"]].map(([k,n])=>`<button class="chip" data-palf="${k}" aria-pressed="${E.pal.filtro===k}">${n}</button>`).join("")}</div></div>
       <div class="tablebox"><table class="t hist"><thead><tr><th>Data</th><th>Movimento</th><th class="num">PBR</th><th class="num">CHEP</th><th>Carga / envio</th><th>Origem</th><th></th></tr></thead><tbody>
       ${lista.slice(0,E.pal.verTodos?2000:30).map(m=>`<tr><td class="mono">${brA(m.dia)}</td><td>${m.tipo==="envio"?(m.dia>hojeIso()?'<span class="small">Agendado</span>':"Enviado"):"<b>Retorno</b>"}</td><td class="num mono">${m.tipo==="envio"&&m.semPal?'<span class="small">—</span>':m.pbr}</td><td class="num mono">${m.chep||0}</td>
-        <td class="mono">${m.carga?(m.origem==="carga"?`<button class="lnk" data-open="${esc(m.id)}">${esc(m.carga)}</button>`:esc(m.carga)):""}${m.envio?` <span class="small">envio ${esc(m.envio)}</span>`:""}${m.obs&&m.origem!=="planilha"?`<div class="small">${esc(m.obs)}</div>`:""}</td>
-        <td class="small">${origem(m)}${m.por_nome?" · "+esc(m.por_nome):""}</td><td>${master&&m.tipo==="retorno"&&m.origem==="painel"?`<button class="btn danger sm" data-paldel="${esc(m.id)}">Excluir</button>`:""}</td></tr>`).join("")||`<tr><td colspan="7" class="empty">Nenhum movimento${q?" para esta busca":""}.</td></tr>`}
+        <td class="mono">${m.carga?(m.origem==="carga"?`<button class="lnk" data-open="${esc(m.id)}">${esc(m.carga)}</button>`:esc(m.carga)):""}${m.envio?` <span class="small">envio ${esc(m.envio)}</span>`:""}${m.obs&&(m.origem!=="planilha"||ultEd(m))?`<div class="small">${esc(m.obs)}</div>`:""}${ultEd(m)?`<div class="small paled">${edTxt(m)}</div>`:""}</td>
+        <td class="small">${origem(m)}${m.por_nome?" · "+esc(m.por_nome):""}</td><td class="palacts">${master&&m.tipo==="retorno"&&m.id&&m.origem!=="carga"?`<button class="btn ghost sm" data-paledit="${esc(m.id)}">Editar</button>`:""}${master&&m.tipo==="retorno"&&m.origem==="painel"?`<button class="btn danger sm" data-paldel="${esc(m.id)}">Excluir</button>`:""}</td></tr>
+        ${E.pal.editando===m.id?`<tr class="paledrow"><td colspan="7"><form class="paledform" data-paledform="${esc(m.id)}" novalidate><div class="fgrid"><label>Dia do retorno<input type="date" name="dia" value="${esc(m.dia)}" max="${hojeIso()}"></label><label>PBR devolvidos<input type="number" name="pbr" min="0" step="1" inputmode="numeric" value="${esc(m.pbr)}"></label><label>CHEP devolvidos<input type="number" name="chep" min="0" step="1" inputmode="numeric" value="${esc(m.chep||0)}"></label><label>Observação<input type="text" name="obs" maxlength="200" value="${esc(m.obs||"")}" placeholder="Ex.: recebidos 240; 85 quebrados e 25 descartáveis"></label></div>
+          <div class="msg" role="alert">${esc(E.msg.paled||"")}</div><div class="mfoot"><span class="small">A mudança fica registrada: quem editou, quando e o que era antes.</span><button type="button" class="btn ghost sm" data-paledno>Cancelar</button><button class="btn sm" type="submit">Salvar retorno</button></div></form></td></tr>`:""}`).join("")||`<tr><td colspan="7" class="empty">Nenhum movimento${q?" para esta busca":""}.</td></tr>`}
       </tbody></table></div>${lista.length>30&&!E.pal.verTodos?`<button class="btn ghost sm" data-paltodos>Ver todos os ${lista.length}</button>`:""}
       <p class="small">Histórico até ${brA(new Date(Date.parse(c.corte+"T12:00:00Z")-864e5).toISOString().slice(0,10))} veio da planilha Paletes_Indicadores. A partir de ${brA(c.corte)}, os envios vêm das cargas do painel (coluna PBR), na data da agenda.</p></section>`;
   }
@@ -601,7 +611,7 @@ function criarExt(sb,info){
     </div>`:""}
     ${aba==="regras"?`<section class="sec"><h2>Código do time <span class="ctag mini">criação de conta</span></h2><p class="small">É o código que a pessoa digita para criar a conta. Ao trocar, o antigo para de funcionar (quem já tem conta continua entrando).</p>
       <form class="acrow" data-codigo><input type="text" name="v" placeholder="Ex.: TIME2026" maxlength="40" autocomplete="off" style="text-transform:uppercase"><button class="btn sm" type="submit">Trocar código</button></form><div class="msg" role="status">${esc(E.msg.codigo||"")}</div></section>
-    <section class="sec"><h2>Regras do painel</h2><p class="small">Entrar no cronograma <b>${esc(g.regraDias??3)} dias úteis</b> antes da agenda · R.F. sem prazo (informe em qualquer dia antes do cronograma) · <b>${(g.feriadosExtras||[]).length}</b> feriados locais cadastrados. Muda quem tem a permissão de regras.</p><button class="btn ghost sm" data-regras>Editar regras e feriados</button></section>
+    <section class="sec"><h2>Regras do painel</h2><p class="small">Entra em produção <b>${esc(g.regraDias??3)} dias úteis</b> antes da agenda · R.F. até o cronograma · veículo: Truck até ${esc((g.veic||{}).truck??18)}, Truckão até ${esc((g.veic||{}).truckao??22)}, Carreta até ${esc((g.veic||{}).carreta??30)} paletes · <b>${(g.feriadosExtras||[]).length}</b> feriados locais cadastrados. Muda quem tem a permissão de regras.</p><button class="btn ghost sm" data-regras>Editar regras e feriados</button></section>
     <section class="sec"><h2>E-mails automáticos</h2><p class="small">Saem sozinhos pelo servidor, até 15 minutos depois do horário escolhido, mesmo com o site fechado. Até 20 e-mails por envio; o plano gratuito do Brevo permite 300 e-mails por dia.</p>
       <div class="secgrid">
       <form class="mail" data-mail="diario"><h3>Resumo do dia</h3><p class="small">O que vence no dia (entrar no cronograma, expedir), as cargas com R.F. pendente, o que está atrasado e as ocorrências abertas.</p>
@@ -643,10 +653,10 @@ function criarExt(sb,info){
         <div class="mfoot"><button type="button" class="btn ghost sm" data-pexclcancel>Cancelar</button><button class="btn danger sm" type="submit">Excluir conta</button></div></form></td></tr>`;
     return `<section class="sec"><div class="och"><h2>Pessoas</h2><span class="sp"></span>
       <div class="chips" role="group" aria-label="Filtrar pessoas">${[["todas","Todas",E.perfis.length],["ativas","Ativas",nAt],["bloqueadas","Bloqueadas",nBl]].map(([k,n,q])=>`<button type="button" class="chip" data-pesf="${k}" aria-pressed="${f===k}">${n} (${q})</button>`).join("")}</div></div>
-      <p class="small">Conta nova entra como <b>Visualizador</b>. Troque o perfil aqui; o que cada perfil pode fazer fica em <b>Permissões</b>.</p>
+      <p class="small">Conta nova entra como <b>Visualizador</b>. Troque o perfil aqui; o que cada perfil pode fazer fica em <b>Permissões</b>. O perfil <b>Qualidade (G.Q)</b> vê o painel só para consulta, valida as cargas na aba Validação G.Q e é o único que recebe os avisos de validação.</p>
       <div class="tablebox"><table class="t pest"><thead><tr><th>Pessoa</th><th>Perfil</th><th>Equipe</th><th>Função</th><th>Situação</th><th><span class="sr-only">Ações</span></th></tr></thead><tbody>
       ${lista.length?lista.map(p=>`<tr class="${p.bloqueado?"blq":""}"><td><span class="pav2" aria-hidden="true">${esc(iniciais(p.usuario))}</span><b>${esc(p.usuario)}</b>${p.id===eu?' <span class="ctag mini">você</span>':""}</td>
-        <td>${p.perfil==="master"?"<b>Administrador Master</b>":`<select data-pperfil="${esc(p.id)}" aria-label="Perfil de ${esc(p.usuario)}">${["admin","operador","leitura","personalizado"].map(n=>`<option value="${n}" ${p.perfil===n?"selected":""}>${PERFIL_NOME[n]}</option>`).join("")}</select>`}</td>
+        <td>${p.perfil==="master"?"<b>Administrador Master</b>":`<select data-pperfil="${esc(p.id)}" aria-label="Perfil de ${esc(p.usuario)}">${["admin","operador","leitura","qualidade","personalizado"].map(n=>`<option value="${n}" ${p.perfil===n?"selected":""}>${PERFIL_NOME[n]}</option>`).join("")}</select>`}</td>
         <td>${sel(c.equipes,p.equipe||"",`data-pequipe="${esc(p.id)}" aria-label="Equipe de ${esc(p.usuario)}"`)}</td>
         <td>${sel(c.funcoes,p.funcao||"",`data-pfuncao="${esc(p.id)}" aria-label="Função de ${esc(p.usuario)}"`)}</td>
         <td><span class="sit ${p.bloqueado?"blq":"ok"}">${p.bloqueado?"Bloqueada":"Ativa"}</span></td>
@@ -730,6 +740,8 @@ function criarExt(sb,info){
       const pf=t.closest("[data-palf]"); if(pf){E.pal.filtro=pf.dataset.palf;desenhar("paletes");return;}
       if(t.closest("[data-paltodos]")){E.pal.verTodos=true;desenhar("paletes");return;}
       if(t.closest("[data-palcfg]")){E.pal.cfgAberta=!E.pal.cfgAberta;E.msg.palcfg="";desenhar("paletes");return;}
+      const pe=t.closest("[data-paledit]"); if(pe){E.pal.editando=E.pal.editando===pe.dataset.paledit?null:pe.dataset.paledit;E.msg.paled="";desenhar("paletes");return;}
+      if(t.closest("[data-paledno]")){E.pal.editando=null;E.msg.paled="";desenhar("paletes");return;}
       const pd=t.closest("[data-paldel]"); if(pd){ if(pd.dataset.conf!=="1"){pd.dataset.conf="1";pd.textContent="Confirmar";return;}
         const {error}=await sb.from("paletes_mov").delete().eq("id",pd.dataset.paldel); if(error)API().toast&&API().toast("Não foi possível excluir: "+error.message,true); else {API().toast&&API().toast("Retorno excluído.");carregarPaletes();} return;}
       if(t.closest("[data-teamsteste]")){E.msg.teams="Enviando teste…";desenhar("cadastro");try{await fnResumo({acao:"teams_teste"});E.msg.teams="Teste enviado. Confira o canal do Teams.";}catch(err){E.msg.teams="Não foi possível: "+err.message;}desenhar("cadastro");return;}
@@ -766,6 +778,13 @@ function criarExt(sb,info){
         const {error}=await sb.from("paletes_mov").insert({tipo:"retorno",dia:f.dia.value,pbr,chep,obs:f.obs.value.trim()});
         if(error){bt.disabled=false;E.msg.pal="Não foi possível registrar: "+(erroPerm(error).code==="invalid_argument"?"seu perfil só visualiza.":error.message);desenhar("paletes");return;}
         E.msg.pal=""; f.reset(); await carregarPaletes(); API().toast&&API().toast(`Retorno de ${pbr} PBR registrado em ${brA(f.dia.value||hojeIso())}. O saldo já foi atualizado.`);return;}
+      if(f.matches("[data-paledform]")){const id=f.dataset.paledform; const n=x=>{const v=String(x||"").trim();return v===""?0:Number(v);}; const pbr=n(f.pbr.value), chep=n(f.chep.value);
+        if(!(Number.isInteger(pbr)&&pbr>=0&&Number.isInteger(chep)&&chep>=0)||pbr+chep===0){E.msg.paled="Informe quantos paletes voltaram (número inteiro).";desenhar("paletes");return;}
+        if(!f.dia.value||f.dia.value>hojeIso()){E.msg.paled="Informe o dia do retorno (hoje ou antes).";desenhar("paletes");return;}
+        const bt=f.querySelector('button[type="submit"]'); bt.disabled=true;
+        const {error}=await sb.from("paletes_mov").update({dia:f.dia.value,pbr,chep,obs:f.obs.value.trim()}).eq("id",id).eq("tipo","retorno");
+        if(error){bt.disabled=false;E.msg.paled="Não foi possível salvar: "+(erroPerm(error).code==="invalid_argument"?"só o Administrador Master edita retornos.":error.message);desenhar("paletes");return;}
+        E.pal.editando=null;E.msg.paled=""; await carregarPaletes(); API().toast&&API().toast(`Retorno atualizado: ${pbr} PBR em ${brA(f.dia.value)}. O saldo já foi recalculado.`);return;}
       if(f.matches("[data-palcfgform]")){const lim=parseInt(f.limite.value,10), av=parseInt(f.aviso.value,10); const lista=emailsDe(f.destinatarios.value), ruins=lista.filter(x=>!emailOk(x));
         if(!(lim>0)||!(av>0)||av>lim){E.msg.palcfg="O aviso precisa ser um número menor ou igual ao limite.";desenhar("paletes");return;}
         if(ruins.length){E.msg.palcfg="E-mail inválido: "+ruins.join(", ");desenhar("paletes");return;}
@@ -1161,6 +1180,19 @@ table.s{border-collapse:collapse;width:100%;font-size:14px}
 .hbar .meter{flex:1;min-width:60px}
 /* gaveta */
 .shade{position:fixed;inset:0;background:var(--shade);z-index:20}
+body:not(.tvmode) .shade{top:56px}
+body:not(.tvmode) .drawer{top:56px!important}
+@media (max-width:640px){body:not(.tvmode) .drawer{top:auto!important;height:min(92vh,calc(100vh - 64px))}}
+.ini-gq a{color:inherit;font-weight:600;text-decoration:underline;text-underline-offset:3px}.ini-gq.forte a{color:#ffb4a8}.ini-gq a::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--warn);margin-right:8px}.ini-gq.forte a::before{background:var(--crit)}
+.veic{font-weight:600;white-space:nowrap}.veic.dois{color:var(--crit)}
+.conj{display:block;font-size:13px;margin-top:2px;color:var(--muted)}.conj .lnk{font-size:13px;font-weight:600}
+.docs.gq.ok{border-color:color-mix(in srgb,var(--ok) 45%,var(--line))}
+.gqok{color:var(--ok);font-weight:600}
+.gqform{display:grid;gap:8px;margin-top:6px}.gqform textarea{font:inherit;font-size:14px;padding:8px 10px;border:1px solid var(--line-forte);border-radius:8px;background:var(--surface);color:var(--fg);min-height:56px}
+.gqform .actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.gqtab td{vertical-align:middle}.gqtab tr.gqforte td{background:color-mix(in srgb,var(--crit) 7%,transparent)}
+.cancbox{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:10px 12px;border:1px solid color-mix(in srgb,var(--warn) 50%,var(--line));border-radius:10px;background:var(--warn-bg);font-size:13.5px}
+.veicset{border:0;padding:0;margin:4px 0 0;display:grid;gap:6px}.fg3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .drawer{position:fixed;top:0;right:0;bottom:0;width:min(520px,100%);background:var(--surface);color:var(--fg);z-index:21;overflow-y:auto;box-shadow:-8px 0 24px rgba(0,0,0,.18);padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);padding-right:env(safe-area-inset-right,0px)}
 .dw{padding:18px 20px 28px;display:grid;gap:18px}
 .dhead{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
@@ -2303,21 +2335,28 @@ body .tvbar .btn.ghost{color:#fff!important;border-color:rgba(255,255,255,.4)!im
 <script id="main">
 (function(){
 /* ================= configuração ================= */
-const DEF_CFG={regraDias:3,rfDias:1,atencaoDias:2,feriadosExtras:[],regraTerca:true};
-function normCfg(c){c=c||{};return {regraDias:Number(c.regraDias)||DEF_CFG.regraDias,rfDias:c.rfDias==null||c.rfDias===""?DEF_CFG.rfDias:Number(c.rfDias),atencaoDias:c.atencaoDias==null?DEF_CFG.atencaoDias:Number(c.atencaoDias),feriadosExtras:Array.isArray(c.feriadosExtras)?c.feriadosExtras:[],regraTerca:c.regraTerca!==false};}
+const DEF_CFG={regraDias:3,rfDias:1,atencaoDias:2,feriadosExtras:[],regraTerca:true,veic:{truck:18,truckao:22,carreta:30}};
+function normVeic(v){v=v||{};const n=(x,d)=>{x=Math.round(Number(x));return Number.isFinite(x)&&x>0?x:d;};const t=n(v.truck,18),tk=Math.max(t,n(v.truckao,22)),c=Math.max(tk,n(v.carreta,30));return {truck:t,truckao:tk,carreta:c};}
+function normCfg(c){c=c||{};return {regraDias:Number(c.regraDias)||DEF_CFG.regraDias,rfDias:c.rfDias==null||c.rfDias===""?DEF_CFG.rfDias:Number(c.rfDias),atencaoDias:c.atencaoDias==null?DEF_CFG.atencaoDias:Number(c.atencaoDias),feriadosExtras:Array.isArray(c.feriadosExtras)?c.feriadosExtras:[],regraTerca:c.regraTerca!==false,veic:normVeic(c.veic)};}
 const CORTE_PAL=()=>(window.PAINEL_EXT&&PAINEL_EXT.paletesCfg&&PAINEL_EXT.paletesCfg().corte)||"2026-11-08";
 let cfg={...DEF_CFG};
 const ST={
-  1:{nome:"Aguardando cronograma",plan:"AGUARDANDO CRONOGRAMA",c:"--s1"},
-  2:{nome:"Próxima a produzir",plan:"PRÓXIMA A PRODUZIR",c:"--s2"},
+  1:{nome:"Aguardando produção",plan:"AGUARDANDO PRODUÇÃO",c:"--s1"},
+  2:{nome:"Próxima a produzir (etapa antiga)",plan:"AGUARDANDO PRODUÇÃO",c:"--s2"},
   3:{nome:"Em produção",plan:"EM PRODUÇÃO",c:"--s3"},
   4:{nome:"Produzida",plan:"PRODUZIDA",c:"--s4"},
-  5:{nome:"Expedida / em trânsito",plan:"EXPEDIDA",c:"--s5"},
+  5:{nome:"Expedida (etapa antiga)",plan:"PRODUZIDA",c:"--s5"},
   6:{nome:"Entregue",plan:"ENTREGUE",c:"--s6"},
   0:{nome:"Cancelada",plan:"CANCELADA",c:"--s0"}
 };
-const ORDEM=[1,2,3,4,5,6,0];
+const ORDEM=[1,3,4,6,0];
+const ETAPAS=[1,3,4,6]; /* fluxo: Aguardando produção → Em produção (sozinha na data do cronograma) → Produzida (WMS) → Entregue (sozinha no dia da agenda) */
+const PROX={1:3,3:4,4:6};
 const POS=(c)=>c===0?7:c;
+/* status que vale hoje: etapas antigas viram as novas; chegou a data do cronograma → Em produção; Produzida e chegou a agenda → Entregue */
+function codEf(s,ag,lim,hoje){let c=s===2?1:s===5?4:s; if(c===1&&lim!=null&&hoje>=lim) c=3; if(c===4&&ag!=null&&hoje>=ag) c=6; return c;}
+/* veículo pelo total de paletes do envio */
+function veiculo(pal){const v=cfg.veic||DEF_CFG.veic; if(!(pal>0)) return null; if(pal<=v.truck) return {n:"Truck"}; if(pal<=v.truckao) return {n:"Truckão"}; if(pal<=v.carreta) return {n:"Carreta"}; return {n:"Carreta",dois:true};}
 const AL={crit:"--crit",high:"--high",warn:"--warn",ok:"--ok",none:"--s0"};
 
 /* ================= estado ================= */
@@ -2326,7 +2365,7 @@ let docs=new Map(), meta=null, loaded=false, slow=false, loadErr="";
 let lojaF="", lojaEscolhida=false, menuAberto=false, gruposFechados=new Set(), agF="proximas", sel=new Set(), filtro="abertas", galpaoF="", busca="", toast="", toastErr=false;
 let openId=null, dForm=null, dConfirmDel=false, dSaving=false, dMsg="";
 let imp=null; // prévia de importação
-let bulkSt="2", bulkData="", bulkBusy=false, bulkEnvio="", bulkAgenda="";
+let bulkSt="3", bulkData="", bulkBusy=false, bulkEnvio="", bulkAgenda="";
 let calStart=null, calModo="cron", calMes=null, calVista="semana"; try{calVista=localStorage.getItem("painel-cal-vista")==="mes"?"mes":"semana";}catch(e){}
 let kpiMes="", buscaT=null;
 try{const lj=localStorage.getItem("painel-loja");if(lj!==null){lojaF=lj;lojaEscolhida=true;}}catch(e){}
@@ -2396,22 +2435,23 @@ function codTexto(s){ // null = em branco, undefined = não reconhecido
   const n=norm(s); if(!n) return null;
   if(n.includes("CANCEL")) return 0;
   if(n.includes("ENTREGUE")||n==="ENTREGA"||n.includes("FINALIZ")) return 6;
-  if(n.includes("EXPEDID")||n.includes("TRANSITO")||n.includes("COLETAD")) return 5;
+  if(n.includes("EXPEDID")||n.includes("TRANSITO")||n.includes("COLETAD")) return 4;
   if(n.includes("PRODUZID")||n.includes("AGUARDANDOEXPED")||n.includes("AGUARDANDOCOLETA")) return 4;
   if(n.includes("EMPRODU")) return 3;
-  if(n.includes("PROXIMA")||n.includes("NOCRONOGRAMA")||n.includes("PROGRAMAD")||n.includes("AGUARDANDOPRODU")) return 2;
+  if(n.includes("PROXIMA")||n.includes("NOCRONOGRAMA")||n.includes("PROGRAMAD")||n.includes("AGUARDANDOPRODU")) return 1;
   if(n.includes("AGUARDANDOCRON")||n.includes("ROTEIRIZAD")||n.includes("ROTERIZAD")) return 1;
   return undefined;
 }
 
 /* ================= cálculo de cada carga ================= */
 function calc(id,d,hoje){
-  const cod=typeof d.status==="number"?d.status:1, ag=dayOf(d.agenda);
+  const codBD=typeof d.status==="number"?d.status:1, ag=dayOf(d.agenda);
   /* agenda na terça (regra da terça): cronograma até o sábado da produção. O R.F. não tem prazo: pode ser informado em qualquer dia antes do cronograma. */
   const terca=!!(cfg.regraTerca&&ag!=null&&new Date(ag*864e5).getUTCDay()===2);
   let lim=null;
   if(ag!=null){ lim=terca?ag-3:menosUteis(ag,cfg.regraDias); }
   const duLim=lim==null?null:uteisEntre(hoje,lim)+(lim>hoje&&!util(lim)?1:0);
+  const cod=codEf(codBD,ag,lim,hoje);
   const rfInfo=d.rfInfo&&d.rfInfo.em?d.rfInfo:null;
   const rfDia=rfDiaDe(rfInfo); /* dia em que o R.F. foi informado */
   const duAg=ag==null?null:uteisEntre(hoje,ag);
@@ -2419,30 +2459,27 @@ function calc(id,d,hoje){
   let alerta="No prazo",nivel="ok",acao="";
   if(cod===6||cod===0){alerta="Encerrada";nivel="none";}
   else if(ag==null){alerta="Sem agenda";nivel="high";acao="Agendar no portal ML";}
-  else if(cod===5){if(hoje>=ag){alerta="Confirmar entrega";nivel="warn";acao="Confirmar recebimento na loja";}else acao="Acompanhar entrega";}
-  else if(cod>1&&hoje>ex){alerta="Expedição atrasada";nivel="crit";acao="Expedir / reagendar no portal ML";}
-  else if(cod===1&&hoje>ag){alerta="Entrega atrasada";nivel="crit";acao="Reagendar no portal ML";}
+  else if(cod===3&&hoje>ex){alerta="Expedição atrasada";nivel="crit";acao="Finalizar produção / reagendar no portal ML";}
+  else if(cod===3&&!rfInfo){alerta="R.F. não informado";nivel=hoje>=lim?"crit":"warn";acao="Informar R.F.";}
   else if(cod===1){
-    acao=rfInfo?"Confirmar a inclusão no cronograma":"Informar R.F. e incluir no cronograma";
-    if(hoje>lim){alerta="Fora do prazo do cronograma";nivel="crit";}
-    else if(hoje===lim){alerta="Incluir hoje";nivel="high";if(!rfInfo)acao="Informar R.F. e incluir hoje";}
-    else if(rfInfo){alerta="R.F. informado";nivel="ok";}
-    else if(duLim<=cfg.atencaoDias){alerta="Atenção";nivel="warn";}
+    acao=rfInfo?"Entra em produção em "+br(isoOf(lim)):"Informar R.F. até "+br(isoOf(lim));
+    if(rfInfo){alerta="R.F. informado";nivel="ok";}
+    else if(duLim!=null&&duLim<=cfg.atencaoDias){alerta="Informar R.F.";nivel="warn";}
   }
   else if(hoje===ex){alerta="Expedir hoje";nivel="high";acao=cod===4?"Expedir hoje":"Finalizar produção e expedir hoje";}
-  else if(cod<=3&&uteisEntre(hoje,ex)<=1){alerta="Risco de atraso";nivel="high";acao=cod===2?"Iniciar produção":"Finalizar produção";}
-  else{acao={2:"Produzir",3:"Acompanhar produção",4:"Expedir em "+br(isoOf(ex))}[cod]||"";}
+  else if(cod===3&&uteisEntre(hoje,ex)<=1){alerta="Risco de atraso";nivel="high";acao="Finalizar produção";}
+  else{acao={3:"Acompanhar produção",4:"Expedir em "+br(isoOf(ex))}[cod]||"";}
   const rank={crit:0,high:1,warn:2,ok:3,none:9}[nivel];
   const ref=cod===1?lim:ag;
   const hist=Array.isArray(d.hist)?d.hist:[];
   return {id,envio:String(d.envio||""),carga:String(d.carga||""),galpao:String(d.galpao||""),loja:String(d.loja==null?"":d.loja),rot:d.rot||"",agenda:d.agenda||"",volume:(typeof d.volume==="number"?d.volume:null),obs:d.obs||"",
     pbr:(typeof d.pbr==="number"?d.pbr:null),chep:(typeof d.chep==="number"?d.chep:null),rfInfo,terca,motivo:d.motivoAtraso&&d.motivoAtraso.motivo?d.motivoAtraso:null,unid:typeof d.unidades==="number"?d.unidades:null,itens:d.itens&&Array.isArray(d.itens.lista)?d.itens:null,
-    cod,hist,atualizadoEm:d.atualizadoEm||"",atualizadoPor:d.atualizadoPor||null,
+    cod,codBD,hist,gq:d.validacaoGq&&d.validacaoGq.em?d.validacaoGq:null,atualizadoEm:d.atualizadoEm||"",atualizadoPor:d.atualizadoPor||null,
     lim:lim==null?"":isoOf(lim),duLim,exp:ex==null?"":isoOf(ex),rf:rfDia,duAg,alerta,nivel,acao,key:rank*1e6+(ref==null?99999:ref)};
 }
 /* R.F.: dia em que foi informado (o dia escolhido na carga ou o dia em que marcou) */
 function rfDiaDe(x){ if(!x||!x.em) return ""; if(x.dia&&/^\d{4}-\d{2}-\d{2}$/.test(x.dia)) return x.dia; const d=new Date(x.em); return isNaN(d)?String(x.em).slice(0,10):iso(d.getFullYear(),d.getMonth()+1,d.getDate()); }
-const rfCel=(r)=>r.rfInfo?`${br(r.rf)}<div class="small"><span class="rfok">informado</span></div>`:r.cod===1&&r.agenda?`<span class="small rfpend">pendente</span>`:"—";
+const rfCel=(r)=>r.rfInfo?`${br(r.rf)}<div class="small"><span class="rfok">informado</span></div>`:(r.cod===1||r.cod===3)&&r.agenda?`<span class="small rfpend">pendente</span>`:"—";
 const rfLin=(r)=>r.rfInfo?`<b>${br(r.rf)}</b> ${wdS(r.rf)} · <span class="rfok">informado</span>`:`<span class="rfpend">pendente</span>`;
 const prazoTxt=(du)=>du==null?"—":du<0?`${-du} d.u. atrasado`:du===0?"hoje":`em ${du} d.u.`;
 const aberta=(r)=>r.cod>=1&&r.cod<=5;
@@ -2472,10 +2509,13 @@ function storeLocal(){
 function marcarSujo(v){ if(!modoLocal) return; sujo=v; try{v?localStorage.setItem(KEY_SUJO,"1"):localStorage.removeItem(KEY_SUJO);}catch(_){} }
 
 /* ================= render principal ================= */
-const VIEWS=["inicio","resumo","agendadas","producao","pendencias","calendario","indicadores","paletes","historico","ocorrencias","cadastro","ajuda","perfil","tv"];
+const VIEWS=["inicio","resumo","agendadas","producao","pendencias","calendario","indicadores","validacao","paletes","historico","ocorrencias","cadastro","ajuda","perfil","tv"];
 const podeP=k=>!online||!online.pode||online.pode(k);
-function view(){let h=(location.hash||"").replace("#","");if(h==="painel")h="producao";if(["historico","ocorrencias","cadastro","paletes"].includes(h)&&!(online&&(h==="historico"||h==="ocorrencias"||(h==="paletes"&&(online.master||podeP("paletes")))||online.master)))return "inicio";return VIEWS.includes(h)?h:"inicio";}
-const PAGINAS={inicio:["Início",""],resumo:["Resumo","O dia em números: produção, paletes, expedição e os próximos envios."],perfil:["Meu perfil","Seus dados de acesso e as preferências do painel."],agendadas:["Cargas agendadas","Cargas com data de agenda no Mercado Livre, por dia."],producao:["Produção","Do cronograma à expedição. Abra uma etapa para ver as cargas."],pendencias:["Atrasadas e pendências","O que precisa de ação, com as atrasadas primeiro."],calendario:["Calendário","Cronograma, expedição e agenda dia a dia."],indicadores:["Indicadores","Números do período e da semana."],ocorrencias:["Ocorrências","Problemas registrados nas cargas."],historico:["Histórico","Quem mudou o quê, e quando."],paletes:["Paletes PBR","Saldo a devolver, envios e retornos."],cadastro:["Cadastro","Pessoas, acessos, e-mails e Teams."],ajuda:["Ajuda","Como usar o painel."],tv:["Modo TV",""]};
+/* Validação G.Q: só o perfil Qualidade valida e recebe os avisos; Master e Administrador veem a aba para consulta */
+const souQualidade=()=>!!(online&&online.perfil==="qualidade");
+const verGq=()=>!!(online&&(online.master||online.perfil==="admin"||online.perfil==="qualidade"));
+function view(){let h=(location.hash||"").replace("#","");if(h==="painel")h="producao";if(h==="validacao"&&!verGq())return "inicio";if(["historico","ocorrencias","cadastro","paletes"].includes(h)&&!(online&&(h==="historico"||h==="ocorrencias"||(h==="paletes"&&(online.master||podeP("paletes")))||online.master)))return "inicio";return VIEWS.includes(h)?h:"inicio";}
+const PAGINAS={inicio:["Início",""],validacao:["Validação G.Q","Cargas em produção e produzidas para a Garantia da Qualidade validar antes da expedição."],resumo:["Resumo","O dia em números: produção, paletes, expedição e os próximos envios."],perfil:["Meu perfil","Seus dados de acesso e as preferências do painel."],agendadas:["Cargas agendadas","Cargas com data de agenda no Mercado Livre, por dia."],producao:["Produção","Do cronograma à expedição. Abra uma etapa para ver as cargas."],pendencias:["Atrasadas e pendências","O que precisa de ação, com as atrasadas primeiro."],calendario:["Calendário","Cronograma, expedição e agenda dia a dia."],indicadores:["Indicadores","Números do período e da semana."],ocorrencias:["Ocorrências","Problemas registrados nas cargas."],historico:["Histórico","Quem mudou o quê, e quando."],paletes:["Paletes PBR","Saldo a devolver, envios e retornos."],cadastro:["Cadastro","Pessoas, acessos, e-mails e Teams."],ajuda:["Ajuda","Como usar o painel."],tv:["Modo TV",""]};
 /* caminhão em traço simples: sai do CD 915 e estaciona no Mercado Livre (uma vez só) */
 function cam3d(m,troca){
   /* caminhão realista em caixas 3D; troca=true mistura Assaí → Mercado Livre por --skin */
@@ -2552,14 +2592,15 @@ function render(){
   const lojas=[...new Set(allRows.map(r=>r.loja).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"pt-BR",{numeric:true}));
   const precisaLoja=!lojaEscolhida&&lojas.length>0;
   const kpiHtml=loaded&&docs.size?`<div class="kpis">
-        ${kcard("prod","Em produção",k.prod,k.prox+" próxima"+(k.prox===1?"":"s")+" a produzir","",'style="--kc:var(--s3)"',spark([k.n1,k.prox,k.prod],2,["Aguardando cronograma: "+k.n1,"Próximas a produzir: "+k.prox,"Em produção: "+k.prod]))}
+        ${kcard("prod","Em produção",k.prod,k.n1+" aguardando produção","",'style="--kc:var(--s3)"',spark([k.n1,k.prod,k.prox],1,["Aguardando produção: "+k.n1,"Em produção: "+k.prod,"Produzidas: "+k.prox]))}
         ${kcard("exp","Expedir hoje",k.exp,k.expPal?fmtN(k.expPal)+" paletes":"nenhuma carga hoje",k.exp?"hl":"",'style="--kc:var(--warn)"',spark(k.exp7,0,k.exp7d))}
         ${kcard("crit","Atrasadas",k.crit,k.crit?k.critTxt:"nada fora do prazo",k.crit?"crit":"ok")}
         ${kcard("prox","Próxima",k.pTxt,k.pSub,"",k.pId?`data-id="${esc(k.pId)}"`:"")}
         ${pal?kcard("pbr","Paletes PBR",`${pal.saldo}<small>/${pal.limite}</small>`,pal.nivel==="limite"?"limite atingido · pedir retorno":pal.nivel==="aviso"?"perto do limite":"a devolver pelo Mercado Livre",pal.nivel==="limite"?"crit":pal.nivel==="aviso"?"hl":"ok","",gauge(pal.saldo/pal.limite,Math.round(100*pal.saldo/pal.limite)+"%")):""}
       </div>`:"";
   const ncrit=allRows.filter(r=>aberta(r)&&r.nivel==="crit").length;
-  const MENU=[["Cargas",[["resumo","Resumo"],["agendadas","Agendadas"],["producao","Produção"],["pendencias","Atrasadas e pendências",ncrit?`<span class="mn crit">${ncrit}</span>`:""],["calendario","Calendário"]]],
+  const gqP=souQualidade()?gqPend(allRows.filter(r=>!lojaF||r.loja===lojaF)):null, gqForte=gqP?gqP.filter(x=>x.forte).length:0;
+  const MENU=[["Cargas",[["resumo","Resumo"],["agendadas","Agendadas"],["producao","Produção"]].concat(verGq()?[["validacao","Validação G.Q",gqP&&gqP.length?`<span class="mn ${gqForte?"crit":"warn"}">${gqP.length}</span>`:""]]:[]).concat([["pendencias","Atrasadas e pendências",ncrit?`<span class="mn crit">${ncrit}</span>`:""],["calendario","Calendário"]])],
     ["Acompanhamento",[["indicadores","Indicadores"],["tv","Modo TV"]].concat(online?[["ocorrencias","Ocorrências",ocN?`<span class="mn">${ocN}</span>`:""],["historico","Histórico"]]:[])]]
     .concat(online&&(online.master||podeP("paletes"))?[["Controle",[].concat(podeP("paletes")?[["paletes","Paletes PBR",pal&&pal.nivel?`<span class="mn ${pal.nivel==="limite"?"crit":"warn"}">!</span>`:""]]:[]).concat(online.master?[["cadastro","Cadastro"]]:[])]]:[])
     .concat([["Ajuda",[["ajuda","Ajuda e tour"]]]]);
@@ -2597,6 +2638,7 @@ function render(){
       ${modoLocal&&!armazenamentoOk?`<div class="notice err">Este navegador não deixou guardar os dados. O painel funciona, mas ao fechar a página você precisa carregar a base de novo.</div>`:""}
       ${retrato?`<div class="notice">Retrato do painel gerado em <b>${dtHora(retrato.geradoEm)}</b>${retrato.porNome?" por <b>"+esc(retrato.porNome)+"</b>":""}. Somente leitura: os dados não se atualizam.</div>`:""}
       ${pal&&pal.nivel&&v==="paletes"?`<div class="notice palalerta ${pal.nivel}" role="status"><b>${pal.nivel==="limite"?"Limite de paletes PBR atingido":"Saldo de paletes PBR perto do limite"}: ${pal.saldo} de ${pal.limite}.</b> ${pal.nivel==="limite"?"Hora de pedir o retorno dos PBR ao Mercado Livre.":"Faltam "+Math.max(0,pal.limite-pal.saldo)+" PBR para o limite."} ${v!=="paletes"&&online&&online.master?`<a class="lnk" href="#paletes">Ver paletes</a>`:""}</div>`:""}
+      ${gqP&&gqP.length&&v!=="validacao"&&loaded?`<div class="notice ${gqForte?"err":""}" role="status"><b>${gqForte?`${pl(gqForte,"carga sai","cargas saem")} até amanhã sem validação G.Q.`:`${pl(gqP.length,"carga entrou","cargas entraram")} no cronograma e ${gqP.length===1?"aguarda":"aguardam"} a validação G.Q.`}</b>${gqForte&&gqP.length>gqForte?` E mais ${gqP.length-gqForte} em produção.`:""} <a class="lnk" href="#validacao">Abrir Validação G.Q</a></div>`:""}
       ${toast?`<div class="notice ${toastErr?"err":""}" role="status">${esc(toast)}</div>`:""}
       ${loadErr?`<div class="notice err">${esc(loadErr)}</div>`:slow&&!loaded?`<div class="notice">Os dados estão demorando para chegar. Verifique sua conexão; a página continua tentando.</div>`:""}
       ${busca.trim()&&dados?`<div class="notice busc">Busca <b>“${esc(busca.trim())}”</b>: ${pl(rows.length,"carga encontrada","cargas encontradas")}. <button class="lnk" id="limpabusca">Limpar busca</button></div>`:""}
@@ -2606,7 +2648,7 @@ function render(){
   if(!loaded&&!loadErr) body=`<div class="in main"><p class="small">Carregando as cargas…</p></div>`;
   else if(loadErr&&!loaded) body=`<div class="in main"><div class="blank"><h2>As cargas não aparecem nesta tela</h2><p style="margin:0">Os dados do painel ficam salvos no claude.ai. Se você abriu o arquivo .html baixado no computador, ele é só uma cópia do código e não tem acesso às cargas.</p><p style="margin:0"><b>Abra o Painel de Cargas pelo link do claude.ai</b> (o mesmo que foi compartilhado com a equipe), já logado na sua conta.</p></div></div>`;
   else if(loaded&&!docs.size) body=`<div class="in main"><div class="blank"><h2>Nenhuma carga no painel</h2><p class="small" style="margin:0">Carregue a planilha base (formato padrão: #ENVIO, CARGA, GALPÃO, LOJA DESTINO, DATA ROTEIRIZAÇÃO, DATA AGENDA, STATUS). ${modoLocal?"Depois da primeira vez, o painel lembra a última base neste navegador.":"As cargas aparecem aqui para toda a equipe."}</p>${canWrite?`<button class="btn" id="btnArq2">Carregar base</button>`:""}</div></div>`;
-  else body=v==="calendario"?vCalendario():v==="indicadores"?`<div class="in kpiwrap">${kpiHtml}</div>`+vIndicadores():v==="agendadas"?vAgendadas():v==="resumo"?vResumo(pal):v==="producao"?vPainel("producao"):v==="pendencias"?vPainel("pendencias"):vInicio(lojas,precisaLoja);
+  else body=v==="calendario"?vCalendario():v==="indicadores"?`<div class="in kpiwrap">${kpiHtml}</div>`+vIndicadores():v==="agendadas"?vAgendadas():v==="resumo"?vResumo(pal):v==="producao"?vPainel("producao"):v==="pendencias"?vPainel("pendencias"):v==="validacao"?vValidacao():vInicio(lojas,precisaLoja);
   if(v==="inicio") body=vInicio(lojas,precisaLoja);
   if(v==="tv"&&loaded&&docs.size) body=vTV(pal);
   if(v==="ajuda") body=vAjuda();
@@ -2620,9 +2662,62 @@ function render(){
   const slot=$("#ext-slot"); if(slot&&window.PAINEL_EXT) PAINEL_EXT.montar(v,slot);
   document.querySelectorAll("[data-ind]").forEach(el=>{el.indeterminate=true;});
   renderXbar(); if(openId) renderDrawerInfo();
+  autoEtapas();
   if(v==="inicio") holoInicia();
   tourTalvez();
   if(loaded&&!document.documentElement.classList.contains("ja")) setTimeout(()=>document.documentElement.classList.add("ja"),1500);
+}
+
+/* ---------- etapas automáticas: grava no banco o que o painel já mostra (Em produção na data do cronograma, Entregue no dia da agenda) ---------- */
+let autoT=0, autoRodando=false; const autoFeito=new Set();
+function autoEtapas(){
+  if(!online||!loaded||retrato||autoRodando||!canWrite||!podeP("etapa")) return;
+  if(Date.now()-autoT<120000) return; autoT=Date.now();
+  const now=new Date().toISOString();
+  const alvo=allRows.filter(r=>{const d=docs.get(r.id); if(!d||autoFeito.has(r.id)) return false; const s0=typeof d.status==="number"?d.status:1; return s0!==0&&s0!==r.cod&&histAuto(d,r,now).length>0;});
+  if(!alvo.length) return; autoRodando=true;
+  emLotes(alvo,2,async r=>{ autoFeito.add(r.id); const d=docs.get(r.id); if(!d) return;
+    try{ await db.collection("cargas").doc(r.id).update({status:r.cod,hist:(d.hist||[]).concat(histAuto(d,r,now)),atualizadoEm:now}); }catch(e){} })
+    .finally(()=>{autoRodando=false;});
+}
+/* ---------- Validação G.Q ---------- */
+let gqAberta=null;
+/* pendentes de validação: em produção ou produzidas; "forte" = já é a véspera da agenda (dia da expedição) ou passou */
+function gqPend(l){const hj=hojeIso();return l.filter(r=>(r.cod===3||r.cod===4)&&!r.gq).map(r=>({r,forte:!!(r.exp&&r.exp<=hj)}));}
+function gqForm(r){return `<form class="gqform" data-gqform="${esc(r.id)}"><label for="gqobs-${esc(r.id)}">Observação <span class="small">(opcional)</span></label><textarea id="gqobs-${esc(r.id)}" name="obs" maxlength="300" rows="2" placeholder="Ex.: etiqueta do palete 3 refeita na hora"></textarea>
+  <div class="actions"><button class="btn sm" type="submit">Confirmar validação</button><button class="btn ghost sm" type="button" data-gqfecha>Cancelar</button><span class="small">Grava seu nome, a data e a hora.</span></div></form>`;}
+function gqCel(r){ const q=r.gq;
+  if(q) return `<span class="gqok">Validada</span> <span class="small">${dtHora(q.em)}${nomeDe(q.por)||q.nome?" · "+esc(nomeDe(q.por)||q.nome):""}</span>${q.obs?`<div class="small">Obs.: ${esc(q.obs)}</div>`:""}${souQualidade()&&q.por===meId?` <button class="lnk small" data-gqdesf="${esc(r.id)}">Desfazer</button>`:""}`;
+  return souQualidade()?`<button class="btn sm" data-gqabre="${esc(r.id)}">Validar</button>`:`<span class="small">pendente</span>`; }
+function vValidacao(){
+  const hj=hojeIso(), l=rows.filter(r=>r.cod===3||r.cod===4).sort((a,b)=>(a.exp||"9999").localeCompare(b.exp||"9999")||String(a.carga).localeCompare(String(b.carga)));
+  const pend=l.filter(r=>!r.gq), feitas=l.filter(r=>r.gq), forte=pend.filter(r=>r.exp&&r.exp<=hj);
+  const q=souQualidade();
+  const tab=(lst,vazio)=>lst.length?`<div style="overflow-x:auto"><table class="s gqtab"><thead><tr><th>Carga</th><th>Envio</th><th>Galpão</th><th>Status</th><th>Expedição</th><th>Validação G.Q</th></tr></thead><tbody>
+    ${lst.map(r=>`<tr class="${!r.gq&&r.exp&&r.exp<=hj?"gqforte":""}"><td>${cgBtn(r)}</td><td class="mono">${esc(r.envio)||"—"}</td><td>${esc(r.galpao)||"—"}</td><td><span class="pill" style="${cv(r.cod)}">${ST[r.cod].nome}</span></td><td class="mono">${r.exp?br(r.exp)+" "+wdS(r.exp):"—"}${!r.gq&&r.exp&&r.exp<=hj?` <span class="etq crit">${r.exp<hj?"passou":"hoje"}</span>`:""}</td><td>${gqCel(r)}</td></tr>${q&&gqAberta===r.id?`<tr class="gqrow"><td colspan="6">${gqForm(r)}</td></tr>`:""}`).join("")}
+    </tbody></table></div>`:`<p class="small" style="margin:0">${vazio}</p>`;
+  return `<div class="in main" style="display:grid;gap:18px">
+    ${q&&forte.length?`<div class="notice err" role="status"><b>${pl(forte.length,"carga sai","cargas saem")} até amanhã sem validação.</b> Valide antes da expedição.</div>`:""}
+    ${q&&pend.length>forte.length?`<div class="notice" role="status"><b>${pl(pend.length-forte.length,"carga entrou","cargas entraram")} no cronograma e ${pend.length-forte.length===1?"aguarda":"aguardam"} validação.</b></div>`:""}
+    ${q?"":`<p class="small" style="margin:0">Somente consulta. Quem valida é o time da Garantia da Qualidade (perfil Qualidade).</p>`}
+    <section class="docs"><div class="dochd"><span class="label">Aguardando validação · ${pend.length}</span></div>${tab(pend,"Nenhuma carga aguardando validação.")}</section>
+    <section class="docs"><div class="dochd"><span class="label">Validadas · ${feitas.length}</span></div>${tab(feitas,"Nenhuma carga em produção validada ainda.")}</section>
+  </div>`;
+}
+async function salvarGq(id,obs){
+  const d=docs.get(id); if(!d) return; const now=new Date().toISOString();
+  const v={em:now,por:meId||null,nome:online?online.nome:"",obs:String(obs||"").trim().slice(0,300)};
+  try{ await db.collection("cargas").doc(id).update({validacaoGq:v,hist:(d.hist||[]).concat([{tipo:"gq",de:false,para:true,obs:v.obs,em:hojeIso(),reg:now,por:meId||null,origem:"painel"}]),atualizadoEm:now,atualizadoPor:meId||null});
+    gqAberta=null; marcarSujo(true); mostraDesfazer(`Carga ${d.carga} validada pela Qualidade.`,()=>desfazerGq(id,true)); }
+  catch(e){ setToast(erroTxt(e),true); }
+  render(); if(openId===id) renderDrawerInfo();
+}
+async function desfazerGq(id,semAviso){
+  const d=docs.get(id); if(!d||!d.validacaoGq) return; const now=new Date().toISOString();
+  try{ await db.collection("cargas").doc(id).update({validacaoGq:null,hist:(d.hist||[]).concat([{tipo:"gq",de:true,para:false,em:hojeIso(),reg:now,por:meId||null,origem:"painel"}]),atualizadoEm:now,atualizadoPor:meId||null});
+    marcarSujo(true); if(!semAviso) setToast(`Validação da carga ${d.carga} desfeita.`); }
+  catch(e){ setToast(erroTxt(e),true); }
+  render(); if(openId===id) renderDrawerInfo();
 }
 
 /* ---------- Modo TV: tela cheia, alterna Resumo e Agendadas a cada 30 s ---------- */
@@ -2667,7 +2762,7 @@ function vAjuda(){
       "Depois de entrar, escolha a <b>loja</b> no topo (o painel lembra a escolha) e abra o <b>menu ☰</b> para ver as telas, agrupadas em Cargas, Acompanhamento e Controle.",
       "<b>Resumo</b>: os números do dia (em produção, a expedir, expedem hoje, paletes em aberto, atrasadas) e os próximos envios a expedir, com as cargas de cada envio. Clique num cartão para abrir a tela com as cargas.",
       "<b>Agendadas</b>: cargas com agenda no Mercado Livre, por dia, com a etapa de cada uma e um botão para a próxima ação.",
-      "<b>Produção</b>: a próxima carga, as colunas Aguardando cronograma, Próxima a produzir, Em produção e Por envio, e o fluxo das etapas. Clique numa etapa para ver a lista dela.",
+      "<b>Produção</b>: a próxima carga, as colunas Aguardando produção, Em produção, Produzida e Por envio, e o fluxo das etapas. Clique numa etapa para ver a lista dela.",
       "<b>Atrasadas e pendências</b>: só o que precisa de ação, com as atrasadas primeiro. Os filtros mostram também as pendências de cadastro e todas as cargas.",
       "<b>Indicadores</b>: os números do dia, os prazos do período, o <b>OTIF de expedição</b> (entregues que saíram até a véspera da agenda"+(on?" e sem ocorrência":"")+"), a evolução dos últimos 6 meses e os <b>motivos de atraso</b>. O botão <b>Ver relatório do mês</b> monta um texto pronto para copiar"+(on&&m?"; ali você também liga o envio automático por e-mail todo dia 1":"")+".",
       "<b>Modo TV</b> (em Acompanhamento): tela cheia para deixar num monitor da operação. Alterna Resumo e Agendadas a cada 30 segundos e atualiza sozinho. Use <b>Pausar</b>, <b>Próxima tela</b> ou <b>Esc</b> para sair.",
@@ -2676,15 +2771,16 @@ function vAjuda(){
       "Errou ao avançar uma etapa ou marcar R.F.? Clique em <b>Desfazer</b> no aviso que aparece embaixo da tela (fica 8 segundos).",
       "Escolha um <b>galpão</b> (G10, G20…) para ver só as cargas dele."],"ol")}
     ${sec("Status da carga",[
-      "<b>Aguardando cronograma</b>: roteirizada, ainda fora do cronograma de produção.",
-      "<b>Próxima a produzir</b>: já está no cronograma.",
-      "<b>Em produção</b>: a produção começou.",
-      "<b>Produzida</b>: produção finalizada (no Infor WMS aparece como “Expedida”).",
-      "<b>Expedida / em trânsito</b>: saiu na véspera da agenda.",
-      "<b>Entregue</b> e <b>Cancelada</b>: encerradas, saem da fila."])}
+      "<b>Aguardando produção</b>: ainda não chegou a data do cronograma.",
+      "<b>Em produção</b>: entra sozinha na data do cronograma (ou antes, se o WMS mostrar a separação).",
+      "<b>Produzida</b>: produção finalizada (vem do WMS, onde aparece como “Expedida”).",
+      "<b>Entregue</b>: sozinha no dia da agenda, quando a carga já está Produzida.",
+      "<b>Cancelada</b>: apaga envio, agenda, PBR, CHEP, R.F. e validação G.Q, que ficam guardados no histórico da carga. O botão <b>Desfazer cancelamento</b> no histórico traz tudo de volta.",
+      "<b>Entregue</b> e <b>Cancelada</b> estão encerradas e saem da fila."])}
     ${sec("Prazos (calculados sozinhos)",[
-      `<b>Cronograma até</b>: a carga precisa entrar no cronograma ${pl(cfg.regraDias,"dia útil","dias úteis")} antes da agenda.`,
-      "<b>R.F.</b>: não tem prazo próprio. Informe em qualquer dia antes do cronograma; até lá a carga mostra <b>R.F. pendente</b>.",
+      `<b>Cronograma</b>: a carga entra em produção ${pl(cfg.regraDias,"dia útil","dias úteis")} antes da agenda.`,
+      "<b>R.F.</b>: informe até a data do cronograma; até lá a carga mostra <b>R.F. pendente</b>. Se o cronograma chegar sem R.F., o alerta fica vermelho.",
+      `<b>Veículo do envio</b>: pela soma dos paletes reais (PBR + CHEP) das cargas do envio: até ${cfg.veic.truck} Truck, até ${cfg.veic.truckao} Truckão, até ${cfg.veic.carreta} Carreta; acima disso, 2 veículos. Sem PBR/CHEP ainda, usa os paletes do WMS e mostra "(estimado)".`,
       cfg.regraTerca?"<b>Agenda na terça</b>: a carga entra no cronograma até o <b>sábado</b>, para produzir no fim de semana e expedir na segunda.":"A regra da terça está desligada: agendas de terça seguem a regra normal de dias úteis.",
       "Depois de informar, marque <b>Marcar R.F.</b> na carga (ou várias de uma vez pela barra de seleção). A coluna passa a mostrar o dia em que você marcou. Se informou em outro dia, troque a data dentro da carga.",
       "<b>Expedição</b>: na véspera da agenda, porque a entrega no Mercado Livre é na madrugada do dia agendado.",
@@ -2742,7 +2838,7 @@ function vAjuda(){
       "<b>Regras</b>: dias úteis antes da agenda, regra da terça e feriados locais.",
       "<b>Código do time</b>: troque quando alguém sair do time ou se o código vazar. Quem já tem conta continua entrando."]):""}
     ${on?sec("Arquivamento automático",[
-      "Cargas <b>Expedidas, Entregues ou Canceladas</b> saem do painel 60 dias depois da agenda e ficam guardadas no banco.",
+      "Cargas <b>Entregues ou Canceladas</b> saem do painel 60 dias depois da agenda e ficam guardadas no banco.",
       "Depois de 12 meses são apagadas de vez, junto com o histórico e as ocorrências resolvidas desse período."]):""}
     ${sec("Dúvidas comuns",(on?[
       "<b>Esqueci a senha</b>: na tela de entrar, clique em <b>Esqueci minha senha</b>. O link chega no e-mail cadastrado (veja também o spam) e vale por 1 hora.",
@@ -2757,12 +2853,12 @@ function vAjuda(){
 /* ---------- cartões do topo ---------- */
 function kpis(){
   const ab=rows.filter(aberta);
-  const prod=ab.filter(r=>r.cod===3).length, prox=ab.filter(r=>r.cod===2).length;
+  const prod=ab.filter(r=>r.cod===3).length, prox=ab.filter(r=>r.cod===4).length;
   const exp=ab.filter(r=>r.alerta==="Expedir hoje"), crit=ab.filter(r=>r.nivel==="crit");
-  const cc={};crit.forEach(r=>{const t=r.alerta==="Fora do prazo do cronograma"?"cronograma":r.alerta==="Expedição atrasada"?"expedição":r.alerta==="Entrega atrasada"?"entrega":r.alerta.toLowerCase();cc[t]=(cc[t]||0)+1;});
-  const prodRows=rows.filter(r=>r.cod>=1&&r.cod<=3), first=prodRows.find(r=>r.agenda);
+  const cc={};crit.forEach(r=>{const t=r.alerta==="R.F. não informado"?"R.F.":r.alerta==="Expedição atrasada"?"expedição":r.alerta==="Entrega atrasada"?"entrega":r.alerta.toLowerCase();cc[t]=(cc[t]||0)+1;});
+  const prodRows=rows.filter(r=>r.cod===1||r.cod===3), first=prodRows.find(r=>r.agenda);
   const grupo=first?prodRows.filter(r=>r.agenda===first.agenda):[];
-  const h0=hojeN(), exp7=[0,1,2,3,4,5,6].map(i=>ab.filter(r=>r.cod>=2&&r.cod<=4&&dayOf(r.exp)===h0+i).length), exp7d=[0,1,2,3,4,5,6].map(i=>wd(h0+i)+" "+br(isoOf(h0+i))+": "+exp7[i]+" a expedir");
+  const h0=hojeN(), exp7=[0,1,2,3,4,5,6].map(i=>ab.filter(r=>r.cod>=1&&r.cod<=4&&dayOf(r.exp)===h0+i).length), exp7d=[0,1,2,3,4,5,6].map(i=>wd(h0+i)+" "+br(isoOf(h0+i))+": "+exp7[i]+" a expedir");
   return {prod,prox,n1:ab.filter(r=>r.cod===1).length,exp7,exp7d,exp:exp.length,expPal:exp.reduce((a,r)=>a+(r.volume||0),0),crit:crit.length,critTxt:Object.entries(cc).map(([t,n])=>n+" "+t).join(" · "),
     pId:first?first.id:"",pTxt:first?`<span class="mono">${esc(first.carga)}</span>${grupo.length>1?` <small>+${grupo.length-1}</small>`:""}`:"—",
     pSub:first?(first.cod===1?`R.F. ${first.rfInfo?"informado em "+br(first.rf):"pendente"} · cronograma ${br(first.lim)}`:`${ST[first.cod].nome} · agenda ${br(first.agenda)}`):"nenhuma carga a produzir"};
@@ -2786,49 +2882,54 @@ function cardCarga(r){
     <div class="env"><span class="stp"><span class="dot"></span>${ST[c].nome}</span>${r.envio?" · Envio "+esc(r.envio):""}${r.galpao?" · "+esc(r.galpao):""}${r.volume!=null?" · "+fmtN(r.volume)+(r.volume===1?" palete":" paletes"):""}</div>
     <div class="r2">${linha}</div>
     ${filtro==="pend"?`<div class="small pendtx">${pendDe(r).join(" · ")}</div>`:""}
-    ${canWrite&&c>=1&&c<=5?`<div class="r3">${c===1&&r.agenda&&!r.rfInfo?`<button class="adv rfb" data-rf1="${esc(r.id)}" title="Marcar que o R.F. já foi informado">Marcar R.F.</button>`:""}<button class="adv" data-adv="${esc(r.id)}" title="Registrar avanço com a data de hoje">→ ${ST[c+1].nome}</button></div>`:""}
+    ${canWrite&&PROX[c]?`<div class="r3">${(c===1||c===3)&&r.agenda&&!r.rfInfo?`<button class="adv rfb" data-rf1="${esc(r.id)}" title="Marcar que o R.F. já foi informado">Marcar R.F.</button>`:""}<button class="adv" data-adv="${esc(r.id)}" title="Registrar avanço com a data de hoje">→ ${ST[PROX[c]].nome}</button></div>`:""}
   </article>`;
 }
 /* totais de um envio (1 ou mais cargas): paletes, unidades e, quando informados, PBR e CHEP */
 function envTot(l){const v=l.filter(r=>r.cod!==0);const s=k=>v.reduce((t,r)=>t+(typeof r[k]==="number"?r[k]:0),0);
   const pal=s("volume"), un=v.reduce((t,r)=>t+(r.unid||0),0), temUn=v.some(r=>r.unid!=null), pbr=s("pbr"), chep=s("chep"), temPc=v.some(r=>r.pbr!=null||r.chep!=null);
-  return `${pl(v.length,"carga","cargas")} · ${fmtN(pal)} ${pal===1?"palete":"paletes"}${temUn?` · ${fmtN(un)} unidades`:""}${temPc?` · ${fmtN(pbr)} PBR · ${fmtN(chep)} CHEP`:""}`;}
+  const vt=veicEnvio(v);
+  return `${pl(v.length,"carga","cargas")} · ${fmtN(pal)} ${pal===1?"palete":"paletes"}${temUn?` · ${fmtN(un)} unidades`:""}${temPc?` · ${fmtN(pbr)} PBR · ${fmtN(chep)} CHEP`:""}${vt?` · <span class="veic${vt.dois?" dois":""}" title="${esc(vt.dica)}">${vt.txt}</span>`:""}`;}
+/* veículo do envio: paletes reais (PBR + CHEP) de cada carga; sem PBR/CHEP ainda, usa os paletes do WMS e marca como estimado */
+function veicEnvio(v){ let tot=0, est=false; v.forEach(r=>{ if(r.pbr!=null||r.chep!=null) tot+=(r.pbr||0)+(r.chep||0); else if(typeof r.volume==="number"){tot+=r.volume;est=true;} });
+  const x=veiculo(tot); if(!x) return null;
+  return {txt:x.n+(x.dois?" · precisa de 2 veículos":"")+(est?" (estimado)":""),nome:x.n,dois:!!x.dois,est,tot,dica:`${fmtN(tot)} paletes${est?" (inclui paletes do WMS de cargas ainda sem PBR/CHEP)":" reais (PBR + CHEP)"}`};}
 function cardEnvio(x){
   const allSel=x.a.every(r=>sel.has(r.id)), some=x.a.some(r=>sel.has(r.id));
   const ags=[...new Set(x.a.map(r=>r.agenda).filter(Boolean))].sort();
   const pior=x.a.slice().sort((a,b)=>a.key-b.key)[0];
-  const vivas=x.l.filter(r=>r.cod!==0), prod=vivas.filter(r=>r.cod>=4).length, pronto=vivas.length>0&&vivas.every(r=>r.cod===4), expd=vivas.length>0&&vivas.every(r=>r.cod>=5);
+  const vivas=x.l.filter(r=>r.cod!==0), prod=vivas.filter(r=>r.cod>=4).length, pronto=vivas.length>0&&vivas.every(r=>r.cod===4), expd=vivas.length>0&&vivas.every(r=>r.cod>=6);
   const pct=vivas.length?Math.round(100*prod/vivas.length):0;
   return `<article class="card envc ${allSel?"on":""} ${pronto?"pronto":""}" style="${av(pior)}">
     <div class="r1"><label class="ck"><input type="checkbox" data-selenv="${esc(x.e)}" ${allSel?"checked":""} ${some&&!allSel?'data-ind="1"':""} aria-label="Selecionar envio"><span class="mono" style="font-size:17px;font-weight:600">${esc(x.e)}</span></label><span class="k" style="font-size:12px">${pl(x.l.length,"carga")}</span></div>
-    <div class="envp"><div class="envbar"><i style="width:${pct}%"></i></div><span>${expd?"envio expedido":`${prod} de ${vivas.length} produzida${vivas.length===1?"":"s"}`}</span></div>
-    ${pronto?`<div class="envok">Pronto para expedir${canWrite?` <button class="adv" data-expenv="${esc(x.e)}" title="Marcar todas as cargas do envio como Expedida (hoje)">→ Expedir envio</button>`:""}</div>`:""}
+    <div class="envp"><div class="envbar"><i style="width:${pct}%"></i></div><span>${expd?"envio entregue":`${prod} de ${vivas.length} produzida${vivas.length===1?"":"s"}`}</span></div>
+    ${pronto?`<div class="envok">Pronto para expedir</div>`:""}
     <div class="env">Agenda ${ags.map(a=>br(a)+" "+wdS(a)).join(", ")||"—"}</div><div class="envtot">${envTot(x.l)}</div>
     <ul class="ec">${x.l.map(r=>`<li class="${aberta(r)?"":"closed"}" style="${cv(r.cod)}"><span class="dot"></span>${cgBtn(r)}<span class="k">${ST[r.cod].nome}${r.galpao?" · "+esc(r.galpao):""}</span></li>`).join("")}</ul></article>`;
 }
 function vPainel(modo){
   const ab=rows.filter(aberta);
-  const prodRows=rows.filter(r=>r.cod>=1&&r.cod<=3);
+  const prodRows=rows.filter(r=>r.cod===1||r.cod===3);
   const first=prodRows.find(r=>r.agenda);
   const grupo=first?prodRows.filter(r=>r.agenda===first.agenda):[];
   const semAgenda=rows.filter(r=>aberta(r)&&!r.agenda);
   const hc=first?(first.nivel==="ok"?"--accent":AL[first.nivel]):"--ok";
   const hero=first?`<div class="hero h2" style="--hc:var(${hc})">
       <div class="hh"><span class="label">Próxima${grupo.length>1?"s":""} carga${grupo.length>1?"s":""} para produção${first.nivel==="crit"?` <span class="etq crit">Atrasada</span>`:first.nivel==="high"||first.nivel==="warn"?` <span class="etq warn">Atenção</span>`:""}</span>
-      <span class="d">R.F. ${first.rfInfo?"informado em "+br(first.rf):"pendente"} · Cronograma até ${br(first.lim)} (${wdS(first.lim)}) · Expedição ${br(first.exp)} (${wdS(first.exp)}) · Agenda ${br(first.agenda)} (${wdS(first.agenda)}) · ${pl(grupo.length,"carga")}${sumVol(grupo)}</span></div>
+      <span class="d">R.F. ${first.rfInfo?"informado em "+br(first.rf):"pendente"} · Cronograma ${br(first.lim)} (${wdS(first.lim)}) · Expedição ${br(first.exp)} (${wdS(first.exp)}) · Agenda ${br(first.agenda)} (${wdS(first.agenda)}) · ${pl(grupo.length,"carga")}${sumVol(grupo)}</span></div>
       <ul class="agl hagl">${grupo.map(r=>cargaItem(r,true)).join("")}</ul></div>`
     :`<div class="hero" style="--hc:var(--ok)"><div class="hh"><span class="label">Próxima carga para produção</span><span class="d">${semAgenda.length?"Nenhuma carga agendada pendente de produção.":"Nenhuma carga pendente de produção."}</span></div></div>`;
   const avisoAgenda=semAgenda.length?`<div class="hero" style="--hc:var(--high)">${podeAgendar()?`<button class="btn sm hagbtn" data-agnovo>Agendar envio</button>`:""}<div class="hh"><span class="label">Aguardando envio e agenda</span><span class="d">${pl(semAgenda.length,"carga roteirizada","cargas roteirizadas")} sem envio e data de agenda${sumVol(semAgenda)}</span></div><span class="small" style="color:var(--band-muted)">Depois de agendar no portal do Mercado Livre, use <b>Agendar envio</b>: informe o número do envio, a data e marque as cargas. Assim o painel calcula o cronograma e o R.F.</span></div>`:"";
   const MAX=8;
-  const prodCols=[1,2,3].map(c=>{
+  const prodCols=[1,3,4].map(c=>{
     const list=rows.filter(r=>r.cod===c);
     const cards=list.slice(0,MAX).map(r=>`<div class="card ${sel.has(r.id)?"on":""}" style="${av(r)}">
         <div class="r1"><label class="ck">${ckb(r.id)}</label><span style="flex:1;min-width:0">${cgBtn(r)}</span><span class="tag ${r.nivel==="ok"?"soft":""}">${r.alerta}</span></div>
         <div class="env">${r.envio?"Envio "+esc(r.envio):"Sem envio"}${r.galpao?" · Galpão "+esc(r.galpao):""}${r.loja?" · Loja "+esc(r.loja):""}${r.volume!=null?" · "+fmtN(r.volume)+(r.volume===1?" palete":" paletes"):""}${r.obs?" · "+esc(r.obs):""}</div>
-        <div class="r2">${!r.agenda?`<span><span class="k">Sem envio e agenda · agende no portal ML e informe aqui</span></span>`:c===1?`<span><span class="k">R.F.</span> ${rfLin(r)}</span><span><span class="k">Cronograma até</span> <b>${br(r.lim)}</b> ${wdS(r.lim)} · ${prazoTxt(r.duLim)}</span>`:""}<span>${r.agenda?`<span class="k">Agenda</span> <b>${br(r.agenda)}</b> ${wdS(r.agenda)}${c!==1?" · "+prazoTxt(r.duAg):""}`:""}</span></div>
-        ${canWrite?`<div class="r3">${c===1&&r.agenda&&!r.rfInfo?`<button class="adv rfb" data-rf1="${esc(r.id)}" title="Marcar que o R.F. já foi informado">Marcar R.F.</button>`:""}<button class="adv" data-adv="${esc(r.id)}" title="Registrar avanço com a data de hoje">→ ${ST[c+1].nome}</button></div>`:""}
+        <div class="r2">${!r.agenda?`<span><span class="k">Sem envio e agenda · agende no portal ML e informe aqui</span></span>`:c===1?`<span><span class="k">R.F.</span> ${rfLin(r)}</span><span><span class="k">Entra em produção</span> <b>${br(r.lim)}</b> ${wdS(r.lim)} · ${prazoTxt(r.duLim)}</span>`:c===3&&!r.rfInfo?`<span><span class="k">R.F.</span> ${rfLin(r)}</span>`:""}<span>${r.agenda?`<span class="k">Agenda</span> <b>${br(r.agenda)}</b> ${wdS(r.agenda)}${c!==1?" · "+prazoTxt(r.duAg):""}`:""}</span></div>
+        ${canWrite?`<div class="r3">${(c===1||c===3)&&r.agenda&&!r.rfInfo?`<button class="adv rfb" data-rf1="${esc(r.id)}" title="Marcar que o R.F. já foi informado">Marcar R.F.</button>`:""}<button class="adv" data-adv="${esc(r.id)}" title="Registrar avanço com a data de hoje">→ ${ST[PROX[c]].nome}</button></div>`:""}
       </div>`).join("");
-    const sub={1:"roteirizadas, ainda fora do cronograma",2:"no cronograma, aguardando produção",3:"produzindo agora"}[c];
+    const sub={1:"ainda não chegou a data do cronograma",3:"entram sozinhas na data do cronograma",4:"produção finalizada no WMS"}[c];
     const op=colsAbertas.has(String(c));
     return `<div class="col ${op?"aberta":""}" style="${cv(c)}"><button class="colh" data-col="${c}" aria-expanded="${op}"><div><div class="t">${ST[c].nome}</div><div class="sub">${sub}</div></div><span class="n">${list.length}</span><span class="chev" aria-hidden="true"></span></button>
       ${op?(cards||`<div class="none">Nenhuma carga.</div>`)+(list.length>MAX?`<div class="more">+ ${list.length-MAX} na tabela abaixo</div>`:""):`<div class="colres">${resumoCol(list)}</div>`}</div>`;
@@ -2839,12 +2940,12 @@ function vPainel(modo){
     const allSel=x.a.every(r=>sel.has(r.id)), some=x.a.some(r=>sel.has(r.id));
     const ags=[...new Set(x.a.map(r=>r.agenda).filter(Boolean))].sort();
     const pior=x.a.slice().sort((a,b)=>a.key-b.key)[0];
-    const vivas=x.l.filter(r=>r.cod!==0), prod=vivas.filter(r=>r.cod>=4).length, pronto=vivas.length>0&&vivas.every(r=>r.cod===4), expd=vivas.length>0&&vivas.every(r=>r.cod>=5);
+    const vivas=x.l.filter(r=>r.cod!==0), prod=vivas.filter(r=>r.cod>=4).length, pronto=vivas.length>0&&vivas.every(r=>r.cod===4), expd=vivas.length>0&&vivas.every(r=>r.cod>=6);
     const pct=vivas.length?Math.round(100*prod/vivas.length):0;
     return `<div class="card envc ${allSel?"on":""} ${pronto?"pronto":""}" style="${av(pior)}">
       <div class="r1"><label class="ck"><input type="checkbox" data-selenv="${esc(x.e)}" ${allSel?"checked":""} ${some&&!allSel?'data-ind="1"':""} aria-label="Selecionar envio"><span class="mono" style="font-size:17px;font-weight:600">${esc(x.e)}</span></label><span class="k" style="font-size:12px">${pl(x.l.length,"carga")}</span></div>
-      <div class="envp"><div class="envbar"><i style="width:${pct}%"></i></div><span>${expd?"envio expedido":`${prod} de ${vivas.length} produzida${vivas.length===1?"":"s"}`}</span></div>
-      ${pronto?`<div class="envok">Envio pronto para expedir${canWrite?` <button class="adv" data-expenv="${esc(x.e)}" title="Marcar todas as cargas do envio como Expedida (hoje)">→ Expedir envio</button>`:""}</div>`:""}
+      <div class="envp"><div class="envbar"><i style="width:${pct}%"></i></div><span>${expd?"envio entregue":`${prod} de ${vivas.length} produzida${vivas.length===1?"":"s"}`}</span></div>
+      ${pronto?`<div class="envok">Envio pronto para expedir</div>`:""}
       <div class="env">Agenda ${ags.map(a=>br(a)+" "+wdS(a)).join(", ")||"—"}${(()=>{const ls=[...new Set(x.l.map(r=>r.loja).filter(Boolean))];return ls.length?" · Loja "+ls.map(esc).join(", "):"";})()}</div><div class="envtot">${envTot(x.l)}</div>
       <ul class="ec">${x.l.map(r=>`<li class="${aberta(r)?"":"closed"}" style="${cv(r.cod)}"><span class="dot"></span>${cgBtn(r)}<span class="k">${ST[r.cod].nome}${r.galpao?" · "+esc(r.galpao):""}</span></li>`).join("")}</ul></div>`;}).join("");
   const envOp=colsAbertas.has("env");
@@ -2871,7 +2972,7 @@ function vPainel(modo){
       <td class="mono">${br(r.lim)}${r.cod===1?`<div class="small">${prazoTxt(r.duLim)}</div>`:""}</td>
       <td class="mono">${br(r.agenda)}<div class="small">${aberta(r)?prazoTxt(r.duAg):""}</div></td>
       <td class="num mono">${r.volume!=null?fmtN(r.volume):"—"}</td>
-      <td>${esc(r.acao)||"—"}${canWrite&&r.cod>=1&&r.cod<=5?`<div class="tacts">${r.cod===1&&r.agenda&&!r.rfInfo?`<button class="adv sm" data-rf1="${esc(r.id)}" title="Marcar R.F. informado">Marcar R.F.</button>`:""}<button class="adv sm" data-adv="${esc(r.id)}" title="Avançar para ${ST[r.cod+1].nome} (hoje)">→ ${ST[r.cod+1].nome}</button>${podePbr()&&r.cod>=4&&r.pbr==null&&r.chep==null?`<button class="adv sm" data-pb1="${esc(r.id)}" title="Informar PBR e CHEP">PBR/CHEP</button>`:""}</div>`:""}</td><td><span class="alert">${r.alerta}</span>${filtro==="pend"?`<div class="small pendtx">${pendDe(r).join(" · ")}</div>`:""}</td><td class="small">${esc(r.obs)}</td></tr>`;
+      <td>${esc(r.acao)||"—"}${canWrite&&PROX[r.cod]?`<div class="tacts">${(r.cod===1||r.cod===3)&&r.agenda&&!r.rfInfo?`<button class="adv sm" data-rf1="${esc(r.id)}" title="Marcar R.F. informado">Marcar R.F.</button>`:""}<button class="adv sm" data-adv="${esc(r.id)}" title="Avançar para ${ST[PROX[r.cod]].nome} (hoje)">→ ${ST[PROX[r.cod]].nome}</button>${podePbr()&&r.cod>=4&&r.pbr==null&&r.chep==null?`<button class="adv sm" data-pb1="${esc(r.id)}" title="Informar PBR e CHEP">PBR/CHEP</button>`:""}</div>`:""}</td><td><span class="alert">${r.alerta}</span>${filtro==="pend"?`<div class="small pendtx">${pendDe(r).join(" · ")}</div>`:""}</td><td class="small">${esc(r.obs)}</td></tr>`;
   if(modo==="pendencias") return `<div class="in main">${avisoAgenda}
       <section style="display:grid;gap:10px">
         <div class="bar fila"><div class="label">Lista de cargas · atrasadas primeiro</div><div class="chips">${chips}</div></div>
@@ -2885,7 +2986,7 @@ function vPainel(modo){
       ${hero}<div class="cols">${prodCols}${envCol}</div></div></section>
     <div class="in main">
       <section aria-label="Fluxo das cargas"><div class="pipehead"><h2>Fluxo das cargas</h2><span class="small">clique numa etapa para ver a lista dela</span></div>
-        <div class="pipe">${[1,2,3,4,5,6].map((c,i)=>`<button class="pn ${cnt[c]?"":"zero"}" style="${cv(c)}" data-f="${c}" aria-pressed="${filtro===String(c)}" aria-label="${ST[c].nome}: ${cnt[c]||0}"><span class="ring"><b>${cnt[c]||0}</b></span><span class="pl">${ST[c].nome}</span></button>${i<5?`<span class="pt ${cnt[c]?"":"parado"}" style="--a:var(${ST[c].c});--b:var(${ST[c+1].c})" aria-hidden="true"><i></i><i></i><i></i></span>`:""}`).join("")}</div>
+        <div class="pipe">${ETAPAS.map((c,i)=>`<button class="pn ${cnt[c]?"":"zero"}" style="${cv(c)}" data-f="${c}" aria-pressed="${filtro===String(c)}" aria-label="${ST[c].nome}: ${cnt[c]||0}"><span class="ring"><b>${cnt[c]||0}</b></span><span class="pl">${ST[c].nome}</span></button>${i<ETAPAS.length-1?`<span class="pt ${cnt[c]?"":"parado"}" style="--a:var(${ST[c].c});--b:var(${ST[ETAPAS[i+1]].c})" aria-hidden="true"><i></i><i></i><i></i></span>`:""}`).join("")}</div>
         ${cnt[0]?`<div class="pipex"><button class="chip" data-f="0" aria-pressed="${filtro==="0"}">${ST[0].nome}: ${cnt[0]}</button></div>`:""}</section>
     </div>`;
 }
@@ -2894,19 +2995,17 @@ function vResumo(pal){
   const ab=rows.filter(aberta), hj=hojeIso();
   const soma=l=>l.reduce((a,r)=>a+(r.volume||0),0), sPbr=l=>l.reduce((a,r)=>a+(r.pbr||0),0), sChep=l=>l.reduce((a,r)=>a+(r.chep||0),0);
   const por=c=>ab.filter(r=>r.cod===c);
-  const prod=por(3), prox=por(2), feitas=por(4), trans=por(5), aguard=por(1);
+  const prod=por(3), feitas=por(4), aguard=por(1);
   const expHoje=ab.filter(r=>r.cod>=1&&r.cod<=4&&r.exp===hj), expAtr=ab.filter(r=>r.cod>=1&&r.cod<=4&&r.exp&&r.exp<hj);
   const aber=ab.filter(r=>r.cod>=1&&r.cod<=4), crit=ab.filter(r=>r.nivel==="crit");
   const plt=l=>`${fmtN(soma(l))} ${soma(l)===1?"palete":"paletes"}`;
   const card=(href,tit,n,sub,cls,extra)=>`<a class="rcard ${cls||""}" href="#${href}"><span class="rt">${tit}</span><span class="rn">${n}</span><span class="rs">${sub}</span>${extra||""}</a>`;
   const cards=[
     card("producao","Em produção",prod.length,plt(prod),"s3"),
-    card("producao","Próximas a produzir",prox.length,plt(prox),"s2"),
     card("producao","Produzidas, a expedir",feitas.length,plt(feitas),"s4"),
     card("agendadas","Expedem hoje",expHoje.length,expHoje.length?plt(expHoje):"nada para hoje",expHoje.length?"dest":"",expAtr.length?`<span class="rx crit">${pl(expAtr.length,"atrasada")}</span>`:""),
-    card("agendadas","Em trânsito",trans.length,plt(trans),"s5"),
     card("agendadas","Paletes em aberto",fmtN(soma(aber)),`${fmtN(sPbr(aber))} PBR · ${fmtN(sChep(aber))} CHEP`,"",`<span class="rx">${pl(aber.length,"carga")} até a expedição</span>`),
-    card("pendencias","Aguardando cronograma",aguard.length,plt(aguard),"s1"),
+    card("producao","Aguardando produção",aguard.length,plt(aguard),"s1"),
     card("pendencias","Atrasadas",crit.length,crit.length?"precisam de ação":"tudo no prazo",crit.length?"crit":"ok")
   ].concat(pal&&online&&online.master?[card("paletes","Saldo PBR a devolver",fmtN(pal.saldo),pal.limite?`limite de ${fmtN(pal.limite)}`:"paletes com o Mercado Livre",pal.nivel==="limite"?"crit":pal.nivel?"warn":"")]:[]);
   /* próximos envios a expedir: cargas ainda não expedidas, agrupadas por envio */
@@ -2967,17 +3066,19 @@ function vInicio(lojas,precisaLoja){
       ${precisaLoja?`<p>Escolha a loja no topo da tela para começar.</p>`
         :loaded&&!docs.size?`<p>Nenhuma carga no painel ainda. ${canWrite?"Carregue a planilha base para começar.":"Peça a quem cuida da base para carregar a planilha."}</p>${canWrite?`<button class="btn" id="btnArq2">Carregar base</button>`:""}`
         :lojaF?`<p>Loja ${esc(lojaF)}</p>`:""}
+      ${(()=>{ if(!souQualidade()||!loaded) return ""; const l=gqPend(allRows.filter(r=>!lojaF||r.loja===lojaF)), f=l.filter(x=>x.forte).length;
+        return l.length?`<p class="ini-gq ${f?"forte":""}"><a href="#validacao">${f?`${pl(f,"carga sai","cargas saem")} até amanhã sem validação G.Q`:`${pl(l.length,"carga aguarda","cargas aguardam")} validação G.Q`}${f&&l.length>f?` · mais ${l.length-f} em produção`:""}</a></p>`:`<p class="ini-gq ok">Nenhuma carga aguardando validação G.Q.</p>`; })()}
     </div>${palcoHolo()}</div>`;
 }
 /* ---------- cartão de carga (Agendadas e Atrasadas e pendências) ---------- */
 function cargaItem(r,comCheck){
-  const passo=`<ol class="trilha" aria-label="Etapa: ${ST[r.cod].nome}">${[1,2,3,4,5,6].map(c=>`<li class="${c<r.cod?"feito":c===r.cod?"agora":""}"><span>${ST[c].nome}</span></li>`).join("")}</ol>`;
-  const acao=!canWrite||r.cod<1||r.cod>5?"":r.cod===1&&r.agenda&&!r.rfInfo?`<button class="btn sm" data-rf1="${esc(r.id)}">Marcar R.F.</button>`:`<button class="btn sm ghost" data-adv="${esc(r.id)}" title="Avançar para ${ST[r.cod+1].nome} (hoje)">${ST[r.cod+1].nome}</button>`;
+  const passo=`<ol class="trilha" aria-label="Etapa: ${ST[r.cod].nome}">${ETAPAS.map((c,i)=>`<li class="${i<ETAPAS.indexOf(r.cod)?"feito":c===r.cod?"agora":""}"><span>${ST[c].nome}</span></li>`).join("")}</ol>`;
+  const acao=!canWrite||!PROX[r.cod]?"":(r.cod===1||r.cod===3)&&r.agenda&&!r.rfInfo?`<button class="btn sm" data-rf1="${esc(r.id)}">Marcar R.F.</button>`:`<button class="btn sm ghost" data-adv="${esc(r.id)}" title="Avançar para ${ST[PROX[r.cod]].nome} (hoje)">${ST[PROX[r.cod]].nome}</button>`;
   const al=r.nivel==="crit"||r.nivel==="high"||r.nivel==="warn";
   return `<li class="agi ${r.nivel==="crit"?"crit":""} ${sel.has(r.id)?"on":""} ${aberta(r)?"":"closed"}" style="${cv(r.cod)};${av(r)}">
       <div class="ag1">${comCheck?`<label class="ck">${ckb(r.id)}</label>`:""}<div>${cgBtn(r)}<span class="small">${r.envio?"Envio "+esc(r.envio):"sem envio"}${r.galpao?" · "+esc(r.galpao):""}${r.loja?" · Loja "+esc(r.loja):""}</span></div></div>
       <div class="ag2"><span class="pill">${ST[r.cod].nome}</span>${r.cod>=1?passo:""}</div>
-      <dl class="ag3"><div><dt>R.F.</dt><dd>${r.rfInfo?br(r.rf):r.cod===1&&r.agenda?"pendente":"—"}</dd></div><div><dt>Cronograma</dt><dd>${r.lim?br(r.lim):"—"}</dd></div><div><dt>Agenda</dt><dd>${r.agenda?br(r.agenda):"sem agenda"}</dd></div><div><dt>Paletes</dt><dd>${r.volume!=null?fmtN(r.volume):"—"}${r.pbr!=null||r.chep!=null?`<span class="small pal">${r.pbr||0} PBR · ${r.chep||0} CHEP</span>`:""}</dd></div></dl>
+      <dl class="ag3"><div><dt>R.F.</dt><dd>${r.rfInfo?br(r.rf):(r.cod===1||r.cod===3)&&r.agenda?"pendente":"—"}</dd></div><div><dt>Cronograma</dt><dd>${r.lim?br(r.lim):"—"}</dd></div><div><dt>Agenda</dt><dd>${r.agenda?br(r.agenda):"sem agenda"}</dd></div><div><dt>Paletes</dt><dd>${r.volume!=null?fmtN(r.volume):"—"}${r.pbr!=null||r.chep!=null?`<span class="small pal">${r.pbr||0} PBR · ${r.chep||0} CHEP</span>`:""}</dd></div></dl>
       <div class="ag4">${al?`<span class="alert">${esc(r.alerta)}</span>`:""}${filtro==="pend"&&comCheck?`<span class="small pendtx">${pendDe(r).join(" · ")}</span>`:""}${acao}</div>
     </li>`;
 }
@@ -3079,7 +3180,7 @@ function vCalendario(){
     nav=`<button class="btn ghost sm" data-cal="-7" aria-label="Semana anterior">←</button><button class="btn ghost sm" data-cal="0">Esta semana</button><button class="btn ghost sm" data-cal="7" aria-label="Próxima semana">→</button>`; }
   return `<div class="in main">
     <div class="calbar"><div class="actions">${vistaSeg}${nav}<h2 style="margin-left:6px">${titulo}</h2>${extra}</div>
-      <div class="seg" role="group" aria-label="Data usada"><button data-calm="cron" aria-pressed="${calModo==="cron"}">Cronograma até</button><button data-calm="agenda" aria-pressed="${calModo==="agenda"}">Agenda ML</button></div></div>
+      <div class="seg" role="group" aria-label="Data usada"><button data-calm="cron" aria-pressed="${calModo==="cron"}">Cronograma</button><button data-calm="agenda" aria-pressed="${calModo==="agenda"}">Agenda ML</button></div></div>
     ${corpo}
     ${(()=>{const sem=conj.filter(e=>envAll.get(e).some(r=>diasRef.includes(dayOf(dateOf(r)))&&(!galpaoF||(r.galpao||"__sem")===galpaoF)));
       if(!sem.length) return "";
@@ -3110,19 +3211,17 @@ function kpiCalc(list){
   list.forEach(r=>{
     if(r.cod===0) return;
     const {m,entrada}=marcos(r); const lim=dayOf(r.lim), ag=dayOf(r.agenda);
-    if(entrada&&lim!=null){ if(dayOf(entrada)<=lim) crOk++; else {crLate++;lateList.push({r,tipo:"Cronograma",data:entrada,atraso:uteisEntre(lim,dayOf(entrada))});} if(ag!=null) antec.push(uteisEntre(dayOf(entrada),ag)); }
-    else if(r.cod===1&&lim!=null&&hoje>lim){crPend++;}
     if(m[6]&&ag!=null){ if(dayOf(m[6])<=ag) enOk++; else {enLate++;lateList.push({r,tipo:"Entrega",data:m[6],atraso:uteisEntre(ag,dayOf(m[6]))});} }
     else if(aberta(r)&&ag!=null&&hoje>ag){enPend++;}
     const du=(a,b)=>m[a]&&m[b]?uteisEntre(dayOf(m[a]),dayOf(m[b])):null;
-    const x1=du(2,3),x2=du(3,4),x3=du(4,5),x4=du(5,6);
+    const x1=null,x2=du(3,4),x3=null,x4=du(4,6);
     if(x1!=null)tCron.push(x1); if(x2!=null)tProd.push(x2); if(x3!=null)tExp.push(x3); if(x4!=null)tTr.push(x4);
   });
   return {crOk,crLate,crPend,enOk,enLate,enPend,antec:media(antec),nAntec:antec.length,tCron:media(tCron),tProd:media(tProd),tExp:media(tExp),tTr:media(tTr),nT:[tCron.length,tProd.length,tExp.length,tTr.length],lateList};
 }
-/* OTIF de expedição: entregue, expedida até a véspera da agenda e sem ocorrência registrada */
+/* OTIF de expedição: entregue, ficou Produzida até a véspera da agenda e sem ocorrência registrada (cargas antigas: data em que ficou Expedida) */
 function otifCalc(list){ let ok=0,n=0,semExp=0; const oc=online&&window.PAINEL_EXT&&PAINEL_EXT.ocDaCarga?PAINEL_EXT.ocDaCarga:null;
-  list.forEach(r=>{ if(r.cod!==6||!r.exp) return; const {m}=marcos(r); if(!m[5]){semExp++;return;} n++; if(m[5]<=r.exp&&!(oc&&oc(r.carga).length)) ok++; });
+  list.forEach(r=>{ if(r.cod!==6||!r.exp) return; const {m}=marcos(r); const dt=m[5]||m[4]; if(!dt){semExp++;return;} n++; if(dt<=r.exp&&!(oc&&oc(r.carga).length)) ok++; });
   return {ok,n,semExp,p:pct(ok,n)}; }
 function motivosCalc(list){ const c=new Map(); list.forEach(r=>{if(r.cod===0||!r.motivo) return; c.set(r.motivo.motivo,(c.get(r.motivo.motivo)||0)+1);});
   return {l:[...c.entries()].sort((a,b)=>b[1]-a[1]),semMotivo:list.filter(r=>r.cod!==0&&!r.motivo&&teveAtraso(r)).length}; }
@@ -3136,8 +3235,7 @@ function relatorioMes(mes){
   return [`Relatório mensal de cargas · ${nomeMesK(mes)}${lj}`,``,
     `Cargas com agenda no mês: ${l.length} (${ent} entregues, ${l.filter(aberta).length} em aberto, ${can} canceladas)`,
     `Paletes: ${fmtN(vol)}`,``,
-    `OTIF de expedição: ${o.p==null?"sem dados":o.p+"%"} (${o.ok} de ${o.n} entregues expedidas até a véspera da agenda e sem ocorrência)`,
-    `Entrada no cronograma no prazo: ${pct(k.crOk,nCr)==null?"sem dados":pct(k.crOk,nCr)+"%"} (${k.crOk} de ${nCr})`,
+    `OTIF de expedição: ${o.p==null?"sem dados":o.p+"%"} (${o.ok} de ${o.n} entregues prontas até a véspera da agenda e sem ocorrência)`,
     `Entrega na data da agenda: ${pct(k.enOk,nEn)==null?"sem dados":pct(k.enOk,nEn)+"%"} (${k.enOk} de ${nEn})`,
     `Tempo médio de produção: ${k.tProd==null?"sem dados":fmt1(k.tProd)+" d.u."}`,
     ...(oc!=null?[`Ocorrências nas cargas do mês: ${oc}`]:[]),``,
@@ -3168,7 +3266,7 @@ function vIndicadores(){
   const tile=(t,v,d,p)=>`<div class="kpi tile"><span class="label">${t}</span><span class="v">${v}</span>${p!==undefined?`<div class="meter" style="--mc:var(${mc(p)})"><i style="width:${p==null?0:p}%"></i></div>`:""}<span class="d">${d}</span></div>`;
   const nomeMes=(s)=>{const [y,m]=s.split("-");return ["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"][+m-1]+"/"+y;};
   const gs=galpoesInfo().map(([g])=>g).filter(g=>!galpaoF||g===galpaoF);
-  const porG=gs.map(g=>{const l=base.filter(r=>(r.galpao||"__sem")===g);const x=kpiCalc(l);const n1=x.crOk+x.crLate+x.crPend,n2=x.enOk+x.enLate+x.enPend;return {g,x,p1:pct(x.crOk,n1),n1,p2:pct(x.enOk,n2),n2,ab:l.filter(aberta).length,vol:l.filter(aberta).reduce((s,r)=>s+(r.volume||0),0),temVol:l.some(r=>r.volume!=null)};});
+  const porG=gs.map(g=>{const l=base.filter(r=>(r.galpao||"__sem")===g);const x=kpiCalc(l);const o1=otifCalc(l),n1=o1.n,n2=x.enOk+x.enLate+x.enPend;return {g,x,p1:o1.p,n1,p2:pct(x.enOk,n2),n2,ab:l.filter(aberta).length,vol:l.filter(aberta).reduce((s,r)=>s+(r.volume||0),0),temVol:l.some(r=>r.volume!=null)};});
   const barra=(p,n)=>n?`<div class="hbar"><div class="meter" style="--mc:var(${mc(p)})"><i style="width:${p}%"></i></div><span class="mono">${p}%</span><span class="small">(${n})</span></div>`:`<span class="small">sem dados</span>`;
   const late=k.lateList.sort((a,b)=>b.data.localeCompare(a.data)).slice(0,15);
   const semDados=!(nCr||nEn||k.nT.some(x=>x));
@@ -3180,11 +3278,9 @@ function vIndicadores(){
       <label class="actions small">Mês da agenda <select id="kpimes"><option value="">Todos</option>${meses.map(m=>`<option value="${m}" ${m===kpiMes?"selected":""}>${nomeMes(m)}</option>`).join("")}</select></label></span></div>
     ${semDados?`<div class="notice">Os indicadores usam o histórico de mudanças de status registradas no painel ou pelas bases carregadas. Eles começam a se formar conforme as cargas avançam de etapa.</div>`:""}
     <div class="kpis">
-      ${tile("Entrada no cronograma no prazo",pCr==null?"—":pCr+"%",`${k.crOk} de ${nCr} dentro da regra de ${cfg.regraDias} d.u.${k.crPend?` · ${k.crPend} ainda fora do cronograma com prazo vencido`:""}`,pCr)}
       ${tile("Entrega na data da agenda",pEn==null?"—":pEn+"%",`${k.enOk} de ${nEn} entregues até a agenda${k.enPend?` · ${k.enPend} em aberto já atrasadas`:""}`,pEn)}
-      ${tile("Antecedência média",fmt1(k.antec)+(k.antec!=null?" d.u.":""),`entre a entrada no cronograma e a agenda (meta: ≥ ${cfg.regraDias} d.u.) · ${pl(k.nAntec,"carga")}`)}
       ${tile("Tempo médio de produção",fmt1(k.tProd)+(k.tProd!=null?" d.u.":""),`de Em produção até Produzida · ${pl(k.nT[1],"carga")}`)}
-      ${tile("OTIF de expedição",ot.p==null?"—":ot.p+"%",`${ot.ok} de ${ot.n} entregues saíram até a véspera da agenda${online?" e sem ocorrência":""}${ot.semExp?` · ${ot.semExp} sem data de expedição não contam`:""}`,ot.p)}
+      ${tile("OTIF de expedição",ot.p==null?"—":ot.p+"%",`${ot.ok} de ${ot.n} entregues ficaram prontas até a véspera da agenda${online?" e sem ocorrência":""}${ot.semExp?` · ${ot.semExp} sem data de Produzida não contam`:""}`,ot.p)}
     </div>
     <div class="two">
       <div class="panel"><h3>OTIF de expedição por mês <span class="small">(últimos 6 meses)</span></h3>${tend.some(x=>x.o.n)?`<div class="otifc" role="img" aria-label="OTIF por mês: ${tend.map(x=>nomeMes(x.m)+" "+(x.o.p==null?"sem dados":x.o.p+"%")).join(", ")}">${tend.map(x=>`<div class="oc1${x.m===kpiMes?" cur":""}"><span class="ov mono">${x.o.p==null?"—":x.o.p+"%"}</span><span class="ob"><i style="height:${x.o.p||0}%;--mc:var(${mc(x.o.p)})"></i></span><span class="om">${nomeMes(x.m).replace("/20","/")}</span><span class="small">${x.o.n||"—"}</span></div>`).join("")}</div><p class="small" style="margin:8px 0 0">Meta de referência: 90%. Embaixo, quantas cargas entregues contaram no mês.</p>`:`<p class="small" style="margin:0">Ainda sem cargas entregues com data de expedição registrada.</p>`}</div>
@@ -3192,19 +3288,17 @@ function vIndicadores(){
         ${mt.semMotivo?`<p class="small" style="margin:10px 0 0"><b>${pl(mt.semMotivo,"carga atrasada","cargas atrasadas")}</b> sem motivo informado.</p>`:""}</div>
     </div>
     <div class="two">
-      <div class="panel"><h3>Por galpão</h3><div style="overflow-x:auto"><table class="s"><thead><tr><th>Galpão</th><th>Em aberto</th><th>Cronograma no prazo</th><th>Entrega no prazo</th></tr></thead><tbody>
+      <div class="panel"><h3>Por galpão</h3><div style="overflow-x:auto"><table class="s"><thead><tr><th>Galpão</th><th>Em aberto</th><th>OTIF de expedição</th><th>Entrega no prazo</th></tr></thead><tbody>
         ${porG.map(x=>`<tr><td><b>${x.g==="__sem"?"Sem galpão":esc(x.g)}</b></td><td class="mono">${x.ab}${x.temVol?` <span class="small">· ${fmtN(x.vol)} pal.</span>`:""}</td><td>${barra(x.p1,x.n1)}</td><td>${barra(x.p2,x.n2)}</td></tr>`).join("")||`<tr><td colspan="4" class="small">Sem cargas.</td></tr>`}
       </tbody></table></div></div>
       <div class="panel"><h3>Tempo médio em cada etapa <span class="small">(dias úteis)</span></h3><table class="s"><thead><tr><th>Etapa</th><th class="num">Média</th><th class="num">Cargas</th></tr></thead><tbody>
-        <tr><td>No cronograma até iniciar produção</td><td class="num mono">${fmt1(k.tCron)}</td><td class="num">${k.nT[0]}</td></tr>
         <tr><td>Em produção até produzida</td><td class="num mono">${fmt1(k.tProd)}</td><td class="num">${k.nT[1]}</td></tr>
-        <tr><td>Produzida até expedida</td><td class="num mono">${fmt1(k.tExp)}</td><td class="num">${k.nT[2]}</td></tr>
-        <tr><td>Expedida até entregue</td><td class="num mono">${fmt1(k.tTr)}</td><td class="num">${k.nT[3]}</td></tr>
+        <tr><td>Produzida até entregue</td><td class="num mono">${fmt1(k.tTr)}</td><td class="num">${k.nT[3]}</td></tr>
       </tbody></table></div>
     </div>
     <div class="panel"><h3>Fora do prazo (últimas registradas)</h3>${late.length?`<div style="overflow-x:auto"><table class="s"><thead><tr><th>Carga</th><th>Envio</th><th>Galpão</th><th>Tipo</th><th>Data limite</th><th>Aconteceu em</th><th class="num">Atraso</th></tr></thead><tbody>
       ${late.map(x=>`<tr><td class="mono"><button class="cg" style="font-size:14px" data-open="${esc(x.r.id)}">${esc(x.r.carga)}</button></td><td class="mono">${esc(x.r.envio)}</td><td>${esc(x.r.galpao)||"—"}</td><td>${x.tipo}</td><td class="mono">${br(x.tipo==="Cronograma"?x.r.lim:x.r.agenda)}</td><td class="mono">${br(x.data)}</td><td class="num mono">${x.atraso} d.u.</td></tr>`).join("")}</tbody></table></div>`:`<p class="small" style="margin:0">Nenhuma carga registrada fora do prazo${kpiMes?" neste mês":""}.</p>`}</div>
-    <footer><div>Como é calculado: a entrada no cronograma é a data informada quando a carga sai de "Aguardando cronograma". Entrega no prazo compara a data informada como Entregue com a agenda. Cargas que já estavam avançadas quando entraram no painel não contam, porque a data de entrada não é conhecida. Canceladas não contam. OTIF de expedição: das cargas entregues, quantas foram marcadas como Expedida até a véspera da agenda${online?" e não têm ocorrência registrada":""}.</div></footer>
+    <footer><div>Como é calculado: a carga entra em produção sozinha na data do cronograma e vira Entregue sozinha no dia da agenda, quando já está Produzida. Entrega no prazo compara a data de Entregue com a agenda. Canceladas não contam. OTIF de expedição: das cargas entregues, quantas ficaram Produzidas até a véspera da agenda${online?" e não têm ocorrência registrada":""} (nas cargas anteriores a dezembro/2026 vale a data em que foram marcadas como Expedida).</div></footer>
   </div>`;
 }
 
@@ -3215,13 +3309,27 @@ function abrir(id){ const d=docs.get(id); if(!d) return; openId=id; dConfirmDel=
   renderDrawer(); pedirNomes(r.hist.map(h=>h.por).filter(Boolean)); }
 function fechar(){openId=null;dForm=null;$("#drawer").innerHTML="";}
 function histTxt(h){
-  if(h.tipo==="status") return h.de==null?`Entrou no painel como <b>${ST[h.para]?ST[h.para].nome:"?"}</b>`:`Status: ${ST[h.de]?ST[h.de].nome:"?"} → <b>${ST[h.para]?ST[h.para].nome:"?"}</b>`;
+  if(h.tipo==="status"){ if(h.de==null) return `Entrou no painel como <b>${ST[h.para]?ST[h.para].nome:"?"}</b>`;
+    const g=h.guardado&&Object.keys(h.guardado).length?` <span class="small">· guardado: ${guardadoTxt(h.guardado)}</span>`:"";
+    return `Status: ${ST[h.de]?ST[h.de].nome:"?"} → <b>${ST[h.para]?ST[h.para].nome:"?"}</b>${h.restaurou?` <span class="small">· cancelamento desfeito, dados de volta</span>`:""}${g}`; }
   if(h.tipo==="rf") return h.para?`<b>R.F. informado</b>`:`R.F. informado foi <b>desmarcado</b>`;
   if(h.tipo==="motivo") return h.para?`Motivo do atraso: <b>${esc(h.para)}</b>`:`Motivo do atraso foi <b>removido</b>`;
   if(h.tipo==="rfdia") return `Dia do R.F. informado: ${brA(h.de)||"—"} → <b>${brA(h.para)}</b>`;
+  if(h.tipo==="gq") return h.para?`<b>Validada pela Qualidade (G.Q)</b>${h.obs?` · ${esc(h.obs)}`:""}`:`Validação da Qualidade (G.Q) foi <b>desfeita</b>`;
   const nm={agenda:"Agenda",galpao:"Galpão",loja:"Loja destino",envio:"Envio",rot:"Roteirização",volume:"Paletes",pbr:"Paletes PBR",chep:"Paletes CHEP",unidades:"Unidades",palreal:"Paletes reais (corte ainda não no WMS)"}[h.tipo]||h.tipo;
   const f=(v)=>h.tipo==="agenda"||h.tipo==="rot"?brA(v):(v===""||v==null?"—":["volume","pbr","chep","palreal","unidades"].includes(h.tipo)?fmtN(v):esc(v));
   return `${nm}: ${f(h.de)} → <b>${f(h.para)}</b>`;
+}
+function guardadoTxt(g){const p=[]; if(g.envio)p.push("envio "+esc(g.envio)); if(g.agenda)p.push("agenda "+br(g.agenda)); if(g.pbr!=null)p.push(fmtN(g.pbr)+" PBR"); if(g.chep!=null)p.push(fmtN(g.chep)+" CHEP"); if(g.rfInfo)p.push("R.F. "+br(rfDiaDe(g.rfInfo))); if(g.motivoAtraso)p.push("motivo do atraso"); if(g.validacaoGq)p.push("validação G.Q"); return p.join(", ");}
+/* Validação da Qualidade (G.Q) na gaveta: todos veem; só o perfil Qualidade valida */
+function gqBox(r){
+  if(!online||r.cod===0) return "";
+  const q=r.gq, pode=souQualidade();
+  const quem=q?(nomeDe(q.por)||q.nome||""):"";
+  return `<section class="docs gq ${q?"ok":""}"><div class="dochd"><span class="label">Validação G.Q</span>${pode&&!q&&(r.cod===3||r.cod===4)?`<button class="btn sm" data-gqabre="${esc(r.id)}">Validar</button>`:""}${pode&&q&&(q.por===meId)?`<button class="btn ghost sm" data-gqdesf="${esc(r.id)}">Desfazer validação</button>`:""}</div>
+    ${q?`<p style="margin:0"><b class="gqok">Validada</b> em ${dtHora(q.em)}${quem?" por "+esc(quem):""}</p>${q.obs?`<p class="small" style="margin:0">Obs.: ${esc(q.obs)}</p>`:""}`
+      :`<p class="small" style="margin:0">${r.cod===1?"A Qualidade valida depois que a carga entra em produção.":"Validação G.Q pendente."}</p>`}
+    ${pode&&gqAberta===r.id?gqForm(r):""}</section>`;
 }
 /* Detalhes da carga: itens (SKU) vindos da aba Detail do relatório do WMS */
 function detalhesCarga(r){
@@ -3244,18 +3352,19 @@ function renderDrawerInfo(){
   box.innerHTML=`<div class="facts">
       <div><span class="label">Status</span><span class="v"><span class="pill" style="${cv(r.cod)}">${ST[r.cod].nome}</span></span></div>
       <div><span class="label">Alerta</span><span class="v alert" style="${av(r)}">${r.alerta}</span></div>
-      <div><span class="label">Envio</span><span class="v mono">${r.envio?esc(r.envio):'<span class="small">sem envio</span>'}</span>${r.envio?`<span class="small">${envTot(allRows.filter(x=>x.envio===r.envio))}</span>`:""}${podeAgendar()&&aberta(r)?`<button class="lnk small" data-agenv="${esc(r.envio)}" data-agid="${esc(r.id)}">${r.envio?"Reagendar ou tirar do envio":"Agendar envio"}</button>`:""}</div>
+      <div><span class="label">Envio</span><span class="v mono">${r.envio?esc(r.envio):'<span class="small">sem envio</span>'}</span>${r.envio?`<span class="small">${envTot(allRows.filter(x=>x.envio===r.envio))}</span>`:""}${(()=>{const cj=r.envio&&r.cod!==0?allRows.filter(x=>x.envio===r.envio&&x.id!==r.id&&x.cod!==0):[];return cj.length?`<span class="conj">Conjugada: ${cj.map(x=>`<button class="lnk mono" data-open="${esc(x.id)}" aria-label="Abrir a carga ${esc(x.carga)}">${esc(x.carga)}</button>`).join(", ")}</span>`:"";})()}${podeAgendar()&&aberta(r)?`<button class="lnk small" data-agenv="${esc(r.envio)}" data-agid="${esc(r.id)}">${r.envio?"Reagendar ou tirar do envio":"Agendar envio"}</button>`:""}</div>
       <div><span class="label">Galpão</span><span class="v">${esc(r.galpao)||"—"}</span></div>
       <div><span class="label">Loja destino</span><span class="v mono">${esc(r.loja)||"—"}</span></div>
-      <div><span class="label">Cronograma até</span><span class="v mono">${brA(r.lim)} ${wdS(r.lim)}${r.cod===1?" · "+prazoTxt(r.duLim):""}</span></div>
+      <div><span class="label">Cronograma (entra em produção)</span><span class="v mono">${brA(r.lim)} ${wdS(r.lim)}${r.cod===1?" · "+prazoTxt(r.duLim):""}</span></div>
       <div><span class="label">Expedição (véspera da agenda)</span><span class="v mono">${r.exp?brA(r.exp)+" "+wdS(r.exp):"—"}</span></div>
       <div><span class="label">Agenda ML</span><span class="v mono">${brA(r.agenda)} ${wdS(r.agenda)}${aberta(r)?" · "+prazoTxt(r.duAg):""}</span></div>
       <div><span class="label">Roteirização</span><span class="v mono">${brA(r.rot)}</span></div>
       <div><span class="label">Paletes</span><span class="v mono">${r.volume!=null?fmtN(r.volume):"—"}${r.pbr!=null||r.chep!=null?` <span class="small">· PBR ${r.pbr??"—"} · CHEP ${r.chep??"—"}</span>`:""}</span></div>
       <div><span class="label">Unidades</span><span class="v mono">${r.unid!=null?fmtN(r.unid):"—"}</span></div>
-      ${(r.cod===1&&r.agenda)||r.rfInfo?`<div style="grid-column:1/-1" class="rfbox ${r.rfInfo?"ok":""}"><span class="label">R.F.</span><span class="v">${r.rfInfo?`Informado em ${canWrite&&podeP("rf")?`<input type="date" class="rfdia" data-rfdia="${esc(r.id)}" value="${esc(r.rf)}" max="${hojeIso()}" aria-label="Dia em que o R.F. foi informado">`:`<b>${brA(r.rf)}</b>`} <span class="small">marcado em ${dtHora(r.rfInfo.em)}${nomeDe(r.rfInfo.por)||r.rfInfo.porNome?" por "+esc(nomeDe(r.rfInfo.por)||r.rfInfo.porNome):""}</span>`:`Pendente · informe até o cronograma (${brA(r.lim)} ${wdS(r.lim)})`}</span>${canWrite&&r.cod===1?`<button class="btn ${r.rfInfo?"ghost":""} sm" data-rf1="${esc(r.id)}">${r.rfInfo?"Desmarcar":"Marcar R.F. informado (hoje)"}</button>`:""}</div>`:""}
+      ${((r.cod===1||r.cod===3)&&r.agenda)||r.rfInfo?`<div style="grid-column:1/-1" class="rfbox ${r.rfInfo?"ok":""}"><span class="label">R.F.</span><span class="v">${r.rfInfo?`Informado em ${canWrite&&podeP("rf")?`<input type="date" class="rfdia" data-rfdia="${esc(r.id)}" value="${esc(r.rf)}" max="${hojeIso()}" aria-label="Dia em que o R.F. foi informado">`:`<b>${brA(r.rf)}</b>`} <span class="small">marcado em ${dtHora(r.rfInfo.em)}${nomeDe(r.rfInfo.por)||r.rfInfo.porNome?" por "+esc(nomeDe(r.rfInfo.por)||r.rfInfo.porNome):""}</span>`:`${r.cod===3?"<b>Não informado</b> · o cronograma já chegou":"Pendente"} · informe até o cronograma (${brA(r.lim)} ${wdS(r.lim)})`}</span>${canWrite&&(r.cod===1||r.cod===3)?`<button class="btn ${r.rfInfo?"ghost":""} sm" data-rf1="${esc(r.id)}">${r.rfInfo?"Desmarcar":"Marcar R.F. informado (hoje)"}</button>`:""}</div>`:""}
       ${r.acao?`<div style="grid-column:1/-1"><span class="label">Próxima ação</span><span class="v">${esc(r.acao)}</span></div>`:""}
     </div>
+    ${gqBox(r)}
     ${detalhesCarga(r)}
     ${online&&window.PAINEL_EXT?(()=>{const l=PAINEL_EXT.ocDaCarga(r.carga), ab=l.filter(o=>o.status==="aberta");
       return `<section class="docs"><div class="dochd"><span class="label">Ocorrências${l.length?` · ${ab.length} aberta${ab.length===1?"":"s"} de ${l.length}`:""}</span>${canWrite?`<button class="btn ghost sm" data-novaoc="${esc(r.id)}">Registrar ocorrência</button>`:""}</div>
@@ -3263,8 +3372,10 @@ function renderDrawerInfo(){
     <section class="docs"><div class="dochd"><span class="label">Mensagens prontas</span><button class="btn ghost sm" data-msg="${esc(r.id)}">Abrir mensagens</button></div><p class="small" style="margin:0">Textos para WhatsApp ou Teams com o envio ${r.envio?esc(r.envio):""} e as cargas dele: informar R.F., avisar expedição e reagendamento.</p></section>
     `;
   renderMotivo(r);
+  const hc=cancelAtivo(d);
   const hb=$("#dhist"); if(hb) hb.innerHTML=`<section style="display:grid;gap:8px"><span class="label">Histórico</span>
-      ${hist.length?`<ul class="tl">${hist.map(h=>`<li style="${h.tipo==="status"&&ST[h.para]?cv(h.para):"--c:var(--muted)"}"><span class="b"></span><div><div class="tx">${histTxt(h)}</div><div class="sm">${h.tipo==="status"&&h.em?"em "+brA(h.em)+" · ":""}${h.origem==="base"?"pela planilha":h.origem==="wms"?"pelo WMS":h.origem==="inicial"?"situação inicial":"no painel"}${(nomeDe(h.por)||h.porNome)?" · "+esc(nomeDe(h.por)||h.porNome):""}${h.reg?" · registrado "+dtHora(h.reg):""}</div></div></li>`).join("")}</ul>`:`<p class="small" style="margin:0">Sem histórico.</p>`}
+      ${hc&&canWrite&&podeP("etapa")?`<div class="cancbox"><span>Carga cancelada${hc.em?" em "+brA(hc.em):""}.${hc.guardado&&Object.keys(hc.guardado).length?` Guardado: ${guardadoTxt(hc.guardado)}.`:""}</span><button class="btn sm" data-desfcanc="${esc(r.id)}">Desfazer cancelamento</button></div>`:""}
+      ${hist.length?`<ul class="tl">${hist.map(h=>`<li style="${h.tipo==="status"&&ST[h.para]?cv(h.para):"--c:var(--muted)"}"><span class="b"></span><div><div class="tx">${histTxt(h)}</div><div class="sm">${h.tipo==="status"&&h.em?"em "+brA(h.em)+" · ":""}${h.origem==="base"?"pela planilha":h.origem==="wms"?"pelo WMS":h.origem==="inicial"?"situação inicial":h.origem==="auto"?"automático":h.origem==="ajuste"?"ajuste das etapas novas":"no painel"}${(nomeDe(h.por)||h.porNome)?" · "+esc(nomeDe(h.por)||h.porNome):""}${h.reg?" · registrado "+dtHora(h.reg):""}</div></div></li>`).join("")}</ul>`:`<p class="small" style="margin:0">Sem histórico.</p>`}
     </section>`;
 }
 function renderDrawer(){
@@ -3305,7 +3416,7 @@ function renderDrawer(){
 const MOTIVOS_PADRAO=["Falta de produto","Atraso na produção","Transporte indisponível","Agenda do Mercado Livre","Nota fiscal ou documentação","Outro"];
 let dMot=null; // edição aberta: {motivo,texto}
 function motivosLista(){const c=window.PAINEL_EXT&&PAINEL_EXT.cadastros?PAINEL_EXT.cadastros():null;const l=(c&&c.motivosAtraso&&c.motivosAtraso.length?c.motivosAtraso:MOTIVOS_PADRAO).slice();if(!l.includes("Outro"))l.push("Outro");return l;}
-function teveAtraso(r){if(r.nivel==="crit")return true;if(r.cod!==6||!r.agenda)return false;const {m}=marcos(r);return !!(m[6]&&m[6]>r.agenda)||!!(m[5]&&r.exp&&m[5]>r.exp);}
+function teveAtraso(r){if(r.nivel==="crit")return true;if(r.cod!==6||!r.agenda)return false;const {m}=marcos(r);return !!(m[6]&&m[6]>r.agenda)||!!((m[5]||m[4])&&r.exp&&(m[5]||m[4])>r.exp);}
 function renderMotivo(r){
   const box=$("#dmot"); if(!box) return; if(dMot&&box.querySelector("form")) return;
   const mv=r.motivo, pode=canWrite&&podeP("motivo");
@@ -3344,30 +3455,67 @@ function renderComentarios(soLista){
     ${pode?`<form class="comform" data-comform="${esc(id)}"><label class="sr-only" for="dctx">Novo comentário</label><textarea id="dctx" name="texto" maxlength="1000" rows="2" placeholder="Ex.: transportadora confirmou coleta às 14h…"></textarea><div class="actions"><button class="btn sm" type="submit">Comentar</button><span class="toast err" id="dcmsg" role="alert"></span></div></form>`:""}</section>`;
 }
 if(typeof window!=="undefined") window.addEventListener("painel-comentarios",e=>{const id=e.detail; comCache.delete(id); if(openId===id) carregarComentarios(id);});
+/* ---- mudança de status: completa a etapa automática que ainda não foi gravada e, ao cancelar, guarda e limpa os dados ---- */
+const CAMPOS_CANCEL=["envio","agenda","pbr","chep","rfInfo","motivoAtraso","validacaoGq"];
+function histAuto(d,r,now){ /* etapas que o painel já mostra (data do cronograma, dia da agenda) mas o banco ainda não tem */
+  const s0=typeof d.status==="number"?d.status:1, n=s0===2?1:s0===5?4:s0, out=[];
+  if(!r||r.cod===n&&n===s0) return out;
+  if(n!==s0) out.push({tipo:"status",de:s0,para:n,em:hojeIso(),reg:now,por:null,origem:"ajuste"});
+  if(n===1&&(r.cod===3||r.cod===6)&&r.lim) out.push({tipo:"status",de:1,para:3,em:r.lim,reg:now,por:null,origem:"auto"});
+  if((n===4)&&r.cod===6&&r.agenda) out.push({tipo:"status",de:4,para:6,em:r.agenda,reg:now,por:null,origem:"auto"});
+  return out;
+}
+/* cancelar: guarda os dados no histórico (entrada h) e limpa na carga */
+function cancelarCampos(d,p,h){ const g={}; CAMPOS_CANCEL.forEach(k=>{const v=d[k]; if(v!=null&&v!=="") g[k]=v;}); h.guardado=g;
+  p.envio=""; p.agenda=null; p.pbr=null; p.chep=null; p.rfInfo=null; p.motivoAtraso=null; p.validacaoGq=null; }
+function patchStatus(d,r,novo,em,now,origem){
+  const atual=r?r.cod:(typeof d.status==="number"?d.status:1), por=meId||null;
+  const ent=histAuto(d,r,now);
+  const p={status:novo};
+  const h={tipo:"status",de:atual,para:novo,em,reg:now,por,origem:origem||"painel"};
+  if(novo===0&&atual!==0) cancelarCampos(d,p,h);
+  p.hist=(Array.isArray(d.hist)?d.hist:[]).concat(ent,[h]);
+  return p;
+}
+/* último cancelamento ainda valendo (para o botão Desfazer cancelamento) */
+function cancelAtivo(d){ if(!d||d.status!==0) return null; const l=(d.hist||[]).filter(h=>h&&h.tipo==="status"); const u=l[l.length-1]; return u&&u.para===0?u:null; }
+async function desfazerCancel(id){
+  const d=docs.get(id); const h=cancelAtivo(d); if(!h) return; const now=new Date().toISOString(); const g=h.guardado||{};
+  const volta=h.de==null||h.de===0?1:h.de;
+  const p={status:volta,hist:(d.hist||[]).concat([{tipo:"status",de:0,para:volta,em:hojeIso(),reg:now,por:meId||null,origem:"painel",desfeito:true,restaurou:Object.keys(g)}]),atualizadoEm:now,atualizadoPor:meId||null};
+  CAMPOS_CANCEL.forEach(k=>{ if(k in g) p[k]=g[k]; });
+  try{ await db.collection("cargas").doc(id).update(p); marcarSujo(true); setToast(`Cancelamento desfeito. Status e dados da carga ${d.carga} voltaram.`); }
+  catch(e){ setToast(erroTxt(e),true); }
+  if(openId===id){ const r=calc(id,{...d,...p},hojeN()); dForm={...dForm,status:String(r.cod),envio:r.envio,agenda:r.agenda,pbr:r.pbr==null?"":String(r.pbr),chep:r.chep==null?"":String(r.chep)}; dMsg=""; renderDrawer(); setTimeout(()=>{if(openId===id) renderDrawer();},150); }
+}
 async function salvarCarga(){
   const d=docs.get(openId); if(!d||!dForm) return;
   const f=dForm, now=new Date().toISOString(), por=meId||null;
-  const novo=Number(f.status), atual=typeof d.status==="number"?d.status:1;
+  const r0=allRows.find(x=>x.id===openId)||calc(openId,d,hojeN());
+  const novo=Number(f.status), atual=r0.cod;
   const entradas=[]; const patch={};
   if(novo!==atual){ if(!f.em){dMsg="!Informe a data em que a mudança aconteceu.";renderDrawer();return;}
-    entradas.push({tipo:"status",de:atual,para:novo,em:f.em,reg:now,por,origem:"painel"}); patch.status=novo; }
-  const cmp=[["envio","envio"],["agenda","agenda"],["galpao","galpao"],["loja","loja"],["rot","rot"]];
+    const ps=patchStatus(d,r0,novo,f.em,now); Object.assign(patch,ps); entradas.push(...ps.hist.slice((d.hist||[]).length)); delete patch.hist; }
+  const cancelando=novo===0&&atual!==0;
+  const cmp=cancelando?[["galpao","galpao"],["loja","loja"],["rot","rot"]]:[["envio","envio"],["agenda","agenda"],["galpao","galpao"],["loja","loja"],["rot","rot"]];
   cmp.forEach(([k])=>{const nv=String(f[k]||"").trim(), ov=String(d[k]||"");if(nv!==ov){entradas.push({tipo:k,de:ov,para:nv,em:hojeIso(),reg:now,por,origem:"painel"});patch[k]=nv;}});
-  [["volume","volume"],["pbr","pbr"],["chep","chep"]].forEach(([k])=>{const vol=f[k]===""||f[k]==null?null:Number(f[k]); const ov=typeof d[k]==="number"?d[k]:null;
+  (cancelando?[["volume","volume"]]:[["volume","volume"],["pbr","pbr"],["chep","chep"]]).forEach(([k])=>{const vol=f[k]===""||f[k]==null?null:Number(f[k]); const ov=typeof d[k]==="number"?d[k]:null;
     if(!(vol===ov||(vol!=null&&(isNaN(vol)||vol<0)))){entradas.push({tipo:k,de:ov==null?"":ov,para:vol==null?"":vol,em:hojeIso(),reg:now,por,origem:"painel"});patch[k]=vol;}});
   if(String(f.obs||"")!==String(d.obs||"")) patch.obs=String(f.obs||"");
   if(!Object.keys(patch).length){dMsg="Nada mudou.";renderDrawer();return;}
   patch.hist=(Array.isArray(d.hist)?d.hist:[]).concat(entradas); patch.atualizadoEm=now; patch.atualizadoPor=por;
   dSaving=true; renderDrawer();
   try{ await db.collection("cargas").doc(openId).update(patch); marcarSujo(true); dSaving=false; dMsg="Salvo.";
-    const r=calc(openId,{...d,...patch},hojeN()); dForm={...dForm,status:String(r.cod)}; renderDrawer(); }
+    const r=calc(openId,{...d,...patch},hojeN()); dForm={...dForm,status:String(r.cod)};
+    if("status" in patch&&r.cod!==patch.status) dMsg=r.cod===3?"Salvo. Como a data do cronograma já chegou, a carga continua Em produção.":r.cod===6?"Salvo. Como a data da agenda já chegou, a carga aparece como Entregue.":"Salvo.";
+    if(patch.status===0){ dMsg="Carga cancelada. Envio, agenda, PBR, CHEP e R.F. foram guardados no histórico; use Desfazer cancelamento para trazer de volta."; dForm={...dForm,envio:"",agenda:"",pbr:"",chep:""}; }
+    renderDrawer(); const idS=openId; setTimeout(()=>{if(openId===idS) renderDrawer();},150); }
   catch(e){ dSaving=false; dMsg="!"+erroTxt(e); renderDrawer(); }
 }
 async function avancar(id){
-  const d=docs.get(id); if(!d) return; const atual=typeof d.status==="number"?d.status:1; if(atual<1||atual>5) return;
-  const novo=atual+1, now=new Date().toISOString();
-  const r=allRows.find(x=>x.id===id);
-  try{ await db.collection("cargas").doc(id).update({status:novo,hist:(d.hist||[]).concat([{tipo:"status",de:atual,para:novo,em:hojeIso(),reg:now,por:meId||null,origem:"painel"}]),atualizadoEm:now,atualizadoPor:meId||null});
+  const d=docs.get(id); if(!d) return; const r=allRows.find(x=>x.id===id)||calc(id,d,hojeN()); const atual=r.cod; if(!PROX[atual]) return;
+  const novo=PROX[atual], now=new Date().toISOString();
+  try{ await db.collection("cargas").doc(id).update({...patchStatus(d,r,novo,hojeIso(),now),atualizadoEm:now,atualizadoPor:meId||null});
     marcarSujo(true); mostraDesfazer(`Carga ${r?r.carga:""} → ${ST[novo].nome} (hoje).`,()=>voltarStatus(id,novo,atual)); }
   catch(e){ setToast(erroTxt(e),true); }
 }
@@ -3398,7 +3546,7 @@ async function salvarRfDia(id,dia){
 }
 async function marcarRF(ids,valor,semDesfazer){
   const now=new Date().toISOString(); let ok=0, err=null;
-  const alvo=ids.filter(id=>{const d=docs.get(id);return d&&(typeof d.status==="number"?d.status:1)===1&&!!(d.rfInfo&&d.rfInfo.em)!==valor;});
+  const alvo=ids.filter(id=>{const d=docs.get(id),r=allRows.find(x=>x.id===id);return d&&r&&(r.cod===1||r.cod===3)&&!!(d.rfInfo&&d.rfInfo.em)!==valor;});
   if(!alvo.length){setToast(valor?"Nenhuma carga selecionada está aguardando R.F.":"Nada para desmarcar.");return;}
   await emLotes(alvo,4,async(id)=>{const d=docs.get(id);
     try{await db.collection("cargas").doc(id).update({rfInfo:valor?{em:now,dia:hojeIso(),por:meId||null,porNome:online?online.nome:""}:null,hist:(d.hist||[]).concat([{tipo:"rf",de:!valor,para:valor,em:hojeIso(),reg:now,por:meId||null,origem:"painel"}]),atualizadoEm:now,atualizadoPor:meId||null});ok++;}catch(e){err=e;}});
@@ -3433,8 +3581,8 @@ function agPrazoTxt(ag){
   return `<div class="agprazo${lim<h?" atras":""}"><span>Agenda <b>${wdS(ag)} ${br(ag)}</b>${fds}</span><span>Cronograma até <b>${wdS(isoOf(lim))} ${br(isoOf(lim))}</b>${terca?" (regra da terça)":""}</span><span>Expedição <b>${wdS(isoOf(n-1))} ${br(isoOf(n-1))}</b></span>${lim<h?`<span class="err"><b>O prazo do cronograma já passou.</b> Confira a data antes de salvar.</span>`:""}</div>`;
 }
 function agTotTxt(){const marc=[...agM.marc].map(id=>allRows.find(r=>r.id===id)).filter(Boolean);
-  const pal=marc.reduce((t,r)=>t+(r.volume||0),0), un=marc.reduce((t,r)=>t+(r.unid||0),0);
-  return `<b>${pl(marc.length,"carga","cargas")}</b> no envio · ${fmtN(pal)} paletes${un?" · "+fmtN(un)+" unidades":""}`;}
+  const pal=marc.reduce((t,r)=>t+(r.volume||0),0), un=marc.reduce((t,r)=>t+(r.unid||0),0), vt=veicEnvio(marc);
+  return `<b>${pl(marc.length,"carga","cargas")}</b> no envio · ${fmtN(pal)} paletes${un?" · "+fmtN(un)+" unidades":""}${vt?` · <span class="veic${vt.dois?" dois":""}" title="${esc(vt.dica)}">${vt.txt}</span>`:""}`;}
 function agTot(){const el=document.querySelector("#modal .agtot"); if(el) el.innerHTML=agTotTxt();}
 function renderAgM(){
   const a=agM; if(!a) return;
@@ -3569,11 +3717,11 @@ async function aplicarAgenda(){
 }
 async function aplicarLote(){
   const novo=Number(bulkSt), em=bulkData||hojeIso(), now=new Date().toISOString();
-  const ids=[...sel].filter(id=>docs.has(id)&&docs.get(id).status!==novo);
+  const ids=[...sel].filter(id=>{const r=allRows.find(x=>x.id===id);return docs.has(id)&&r&&r.cod!==novo;});
   if(!ids.length){setToast("As cargas selecionadas já estão nesse status.");return;}
   bulkBusy=true; renderXbar(); let ok=0, err=null;
-  await emLotes(ids,4,async(id)=>{const d=docs.get(id);const at=typeof d.status==="number"?d.status:1;
-    try{await db.collection("cargas").doc(id).update({status:novo,hist:(d.hist||[]).concat([{tipo:"status",de:at,para:novo,em,reg:now,por:meId||null,origem:"painel"}]),atualizadoEm:now,atualizadoPor:meId||null});ok++;}catch(e){err=e;}});
+  await emLotes(ids,4,async(id)=>{const d=docs.get(id);const r=allRows.find(x=>x.id===id);
+    try{await db.collection("cargas").doc(id).update({...patchStatus(d,r,novo,em,now),atualizadoEm:now,atualizadoPor:meId||null});ok++;}catch(e){err=e;}});
   bulkBusy=false; if(ok) marcarSujo(true); setToast(err?`${ok} de ${ids.length} atualizadas. ${erroTxt(err)}`:`${pl(ok,"carga")} → ${ST[novo].nome} em ${brA(em)}.`,!!err);
 }
 async function emLotes(itens,n,fn,prog){let i=0,feitos=0;const w=async()=>{while(i<itens.length){const it=itens[i++];await fn(it);feitos++;if(prog)prog(feitos,itens.length);}};await Promise.all(Array.from({length:Math.min(n,itens.length)},w));}
@@ -3596,8 +3744,9 @@ function planilhaBase(list,comHist){
   const aoa=[["BASE DE CARGAS — Painel de Cargas","","","","","","","","","","","DIAS ÚTEIS ANTES DA AGENDA (altere aqui)","REGRA DA TERÇA: CRONOGRAMA ATÉ SÁBADO (1 = sim, 0 = não)"],
     ["Uma linha por carga (repita o envio quando tiver mais de uma carga). PALETES vem do WMS; PBR e CHEP você preenche (só o PBR volta). A data do cronograma é calculada pelas regras das células L2 e M2. R.F. INFORMADO é o dia em que o R.F. foi informado (deixe em branco se ainda não foi). Não mude os nomes do cabeçalho.","","","","","","","","","","",cfg.regraDias,cfg.regraTerca?1:0],
     [],
-    ["#ENVIO","CARGA","GALPÃO","LOJA DESTINO","DATA ROTEIRIZAÇÃO","DATA AGENDA","STATUS","PALETES","PALETES PBR","PALETES CHEP","OBSERVAÇÃO","DATA CRONOGRAMA (calculada)","R.F. INFORMADO","ALERTA (na exportação)","AÇÃO (na exportação)"]]
-    .concat(list.map(r=>[num(r.envio),num(r.carga),r.galpao,num(r.loja),D12(r.rot),D12(r.agenda),ST[r.cod].plan,r.volume==null?"":r.volume,r.pbr==null?"":r.pbr,r.chep==null?"":r.chep,r.obs,"",r.rfInfo?D12(r.rf):"",r.alerta,r.acao]));
+    ["#ENVIO","CARGA","GALPÃO","LOJA DESTINO","DATA ROTEIRIZAÇÃO","DATA AGENDA","STATUS","PALETES","PALETES PBR","PALETES CHEP","OBSERVAÇÃO","DATA CRONOGRAMA (calculada)","R.F. INFORMADO","ALERTA (na exportação)","AÇÃO (na exportação)","VEÍCULO DO ENVIO (na exportação)"]]
+    .concat(list.map(r=>{const vt=r.envio&&r.cod!==0?veicEnvio(allRows.filter(x=>x.envio===r.envio&&x.cod!==0)):null;
+      return [num(r.envio),num(r.carga),r.galpao,num(r.loja),D12(r.rot),D12(r.agenda),ST[r.cod].plan,r.volume==null?"":r.volume,r.pbr==null?"":r.pbr,r.chep==null?"":r.chep,r.obs,"",r.rfInfo?D12(r.rf):"",r.alerta,r.acao,vt?vt.txt:""];}));
   const ws=XLSX.utils.aoa_to_sheet(aoa,{cellDates:true,dateNF:"dd/mm/yyyy"});
   const anos=[...new Set([hojeN(),...list.map(r=>dayOf(r.agenda)).filter(x=>x!=null)].map(n=>new Date(n*864e5).getUTCFullYear()))];
   const y0=Math.min(...anos), y1=Math.max(...anos)+1;
@@ -3667,17 +3816,17 @@ function resumo(){
   const hoje=hojeN(), ab=rows.filter(aberta);
   const g=(l)=>{const m=new Map();l.forEach(r=>{const k=r.galpao||"sem galpão";if(!m.has(k))m.set(k,[]);m.get(k).push(r.carga);});return [...m.entries()].map(([k,v])=>`   ${k}: ${v.join(", ")}`).join("\n");};
   const bloco=(t,l)=>l.length?`\n*${t} (${l.length})*\n${g(l)}`:"";
-  const rfPend=ab.filter(r=>r.cod===1&&r.agenda&&!r.rfInfo&&r.duLim!=null&&r.duLim>=0);
-  const incluirHoje=ab.filter(r=>r.cod===1&&r.duLim===0), vencido=ab.filter(r=>r.cod===1&&r.duLim!=null&&r.duLim<0);
+  const rfPend=ab.filter(r=>r.cod===1&&r.agenda&&!r.rfInfo);
+  const entraHoje=ab.filter(r=>r.cod===3&&r.lim===hojeIso()), vencido=ab.filter(r=>r.alerta==="R.F. não informado"&&r.nivel==="crit");
   const prox=ab.filter(r=>r.cod===1&&r.duLim>0&&r.duLim<=cfg.atencaoDias);
-  const risco=ab.filter(r=>r.alerta==="Risco de atraso"), expHoje=ab.filter(r=>r.alerta==="Expedir hoje"), atras=ab.filter(r=>r.alerta==="Expedição atrasada"||r.alerta==="Entrega atrasada"), confEnt=ab.filter(r=>r.alerta==="Confirmar entrega");
-  const emProd=ab.filter(r=>r.cod===3), aProd=ab.filter(r=>r.cod===2);
+  const risco=ab.filter(r=>r.alerta==="Risco de atraso"), expHoje=ab.filter(r=>r.alerta==="Expedir hoje"), atras=ab.filter(r=>r.alerta==="Expedição atrasada");
+  const emProd=ab.filter(r=>r.cod===3), aProd=ab.filter(r=>r.cod===4);
   let t=`*Painel de Cargas · ${brA(hojeIso())} (${wd(hoje)})*${galpaoF?" · "+(galpaoF==="__sem"?"sem galpão":"Galpão "+galpaoF):""}`;
-  t+=bloco("Fora do prazo do cronograma",vencido)+bloco("Incluir no cronograma hoje",incluirHoje)+bloco(`Incluir nos próximos ${cfg.atencaoDias} d.u.`,prox)+bloco("Expedição atrasada",atras)+bloco("Expedir hoje",expHoje)+bloco("Risco de atraso",risco)+bloco("Confirmar entrega",confEnt)+bloco("R.F. pendente",rfPend);
-  t+=`\n\nEm produção: ${emProd.length} · Próximas a produzir: ${aProd.length} · Aguardando cronograma: ${ab.filter(r=>r.cod===1).length} · Em aberto: ${ab.length}`;
+  t+=bloco("R.F. não informado (cronograma já chegou)",vencido)+bloco("Entram em produção hoje",entraHoje)+bloco(`Entram em produção nos próximos ${cfg.atencaoDias} d.u.`,prox)+bloco("Expedição atrasada",atras)+bloco("Expedir hoje",expHoje)+bloco("Risco de atraso",risco)+bloco("R.F. pendente",rfPend);
+  t+=`\n\nEm produção: ${emProd.length} · Produzidas: ${aProd.length} · Aguardando produção: ${ab.filter(r=>r.cod===1).length} · Em aberto: ${ab.length}`;
   const pal=window.PAINEL_EXT&&PAINEL_EXT.paletesSaldo?PAINEL_EXT.paletesSaldo():null;
   if(pal) t+=`\nSaldo de paletes PBR a devolver: ${pal.saldo} de ${pal.limite}${pal.nivel==="limite"?" · LIMITE ATINGIDO: pedir o retorno":pal.nivel==="aviso"?" · perto do limite":""}`;
-  if(!vencido.length&&!incluirHoje.length&&!atras.length&&!risco.length) t+="\nSem pendências críticas hoje.";
+  if(!vencido.length&&!atras.length&&!risco.length) t+="\nSem pendências críticas hoje.";
   return t;
 }
 /* janela de texto pronto para copiar (resumo do dia, mensagens prontas) */
@@ -3724,13 +3873,6 @@ function abrirMensagens(lista){
   const ops=`<div class="seg" role="group" aria-label="Tipo de mensagem">${MSG_TIPOS.map(([k,n])=>`<button data-msgt="${k}" aria-pressed="${msgTipo===k}">${n}</button>`).join("")}</div>`;
   janelaTexto("Mensagem pronta",`${pl(lista.length,"carga")} em ${pl(new Set(lista.map(r=>r.envio)).size,"envio")}. Escolha o tipo, ajuste o texto se quiser e copie.`,textoMsg(msgTipo,lista),ops);
 }
-async function expedirEnvio(env){
-  const ids=allRows.filter(r=>r.envio===env&&r.cod===4).map(r=>r.id); if(!ids.length) return;
-  const now=new Date().toISOString(); let ok=0, err=null;
-  await emLotes(ids,4,async(id)=>{const d=docs.get(id);try{await db.collection("cargas").doc(id).update({status:5,hist:(d.hist||[]).concat([{tipo:"status",de:4,para:5,em:hojeIso(),reg:now,por:meId||null,origem:"painel"}]),atualizadoEm:now,atualizadoPor:meId||null});ok++;}catch(e){err=e;}});
-  if(ok) marcarSujo(true);
-  setToast(err?`${ok} de ${ids.length} atualizadas. ${erroTxt(err)}`:`Envio ${env}: ${pl(ok,"carga")} → Expedida (hoje).`,!!err);
-}
 
 /* ================= importação com conferência ================= */
 function toISO(v){
@@ -3752,7 +3894,7 @@ const WMS_ST={"00":["Vazia",1],"02":["Criada (integração)",1],"04":["Criada in
   "51":["Em separação",3],"52":["Separada parcialmente",3],"55":["Separação completa",4],
   "61":["Em embalagem",4],"68":["Embalagem completa",4],"75":["Em preparação de doca",4],"82":["Em carregamento",4],"88":["Carregada",4],
   "16":["Alocada / expedida parcial",3],"27":["Liberada / expedida parcial",3],"53":["Separada / expedida parcial",3],"57":["Separada / expedida parcial",3],"92":["Expedida parcialmente",3],
-  /* no Infor, "expedida" = produção finalizada. A expedição de fato é na véspera da agenda: a partir desse dia a carga passa a Expedida */
+  /* no Infor, "expedida" = produção finalizada → Produzida no painel. Entregue é sozinha no dia da agenda */
   "94":["Expedida (produção finalizada)",4,"fim"],"95":["Expedida completa (produção finalizada)",4,"fim"],
   "96":["Entregue",6],"98":["Cancelada externamente",0],"99":["Cancelada internamente",0]};
 const WMS_COLS={ORDERKEY:"Nº da ordem (carga)",TOTALQTY:"Qtd. total (unidades)",TOTALORDERLINES:"Total de linhas de ordem",ORDERDATE:"Data da ordem (roteirização)",EXT_UDF_LKUP1:"Lista de códigos CDU 1 (galpão)",CONSIGNEEKEY:"Receptor (loja destino)",TOTALPALLETESTIMATE:"Estimativa de palete total",STATUS:"Status",ACTUALSHIPDATE:"Data real de expedição",EDITDATE:"Data da atualização"};
@@ -3927,7 +4069,7 @@ function lerRegras(wb,topo){
   return r;
 }
 function diffRegras(rg){ // o que a planilha muda nas regras atuais
-  if(!rg) return null; const n={regraDias:cfg.regraDias,rfDias:cfg.rfDias,atencaoDias:cfg.atencaoDias,regraTerca:cfg.regraTerca,feriadosExtras:(cfg.feriadosExtras||[]).slice().sort()}; const t=[];
+  if(!rg) return null; const n={veic:{...cfg.veic},regraDias:cfg.regraDias,rfDias:cfg.rfDias,atencaoDias:cfg.atencaoDias,regraTerca:cfg.regraTerca,feriadosExtras:(cfg.feriadosExtras||[]).slice().sort()}; const t=[];
   if(rg.regraTerca!=null&&rg.regraTerca!==cfg.regraTerca){t.push(rg.regraTerca?"liga a regra da terça (cronograma até sábado)":"desliga a regra da terça");n.regraTerca=rg.regraTerca;}
   if(rg.regraDias!=null&&rg.regraDias!==cfg.regraDias){t.push(`regra de ${cfg.regraDias} para ${pl(rg.regraDias,"dia útil","dias úteis")} antes da agenda`);n.regraDias=rg.regraDias;}
   if(false&&rg.rfDias!=null&&rg.rfDias!==cfg.rfDias){t.push(`informar R.F. de ${cfg.rfDias} para ${pl(rg.rfDias,"dia útil","dias úteis")} antes do cronograma`);n.rfDias=rg.rfDias;}
@@ -3948,8 +4090,6 @@ function preverWMS(arquivo,lp){
     const fim=!!(w&&w[2]==="fim");
     let cod=w?w[1]:null; let fato=(fim||cod===6)&&l.exp?l.exp:(l.edit||hojeIso());
     const id=mapa.get(l.carga); const ex=id?docs.get(id):null;
-    /* produção finalizada + já chegou a véspera da agenda → Expedida, na data da véspera */
-    if(fim&&ex){const ag=dayOf(ex.agenda); if(ag!=null&&hoje>=ag-1){cod=5;fato=isoOf(ag-1);}}
     if(!ex){
       if(operacional){ novas.push({id:docId("",l.carga),l,cod:1,fato:l.edit||hojeIso()}); return; }
       if(cod==null) return;
@@ -4059,7 +4199,7 @@ async function gravarWMS(){
   if(p.incluirRecentes) p.recentes.forEach(n=>tarefas.push(nova(n)));
   p.mud.forEach(m=>tarefas.push(()=>{const d=docs.get(m.id)||{};const ent=[];const patch={...m.camp};
     Object.keys(m.camp).forEach(k=>{if(k==="itens")return;ent.push({tipo:k,de:d[k]==null?"":d[k],para:m.camp[k]==null?"":m.camp[k],em:hojeIso(),reg:now,por,origem:"wms"});});
-    if(m.para!=null){patch.status=m.para;ent.push({tipo:"status",de:m.de,para:m.para,em:m.fato,reg:now,por,origem:"wms"});}
+    if(m.para!=null){patch.status=m.para;ent.push({tipo:"status",de:m.de,para:m.para,em:m.fato,reg:now,por,origem:"wms"}); if(m.para===0) cancelarCampos(d,patch,ent[ent.length-1]);}
     patch.hist=(Array.isArray(d.hist)?d.hist:[]).concat(ent);patch.atualizadoEm=now;patch.atualizadoPor=por;
     return db.collection("cargas").doc(m.id).update(patch);}));
   p.fase="gravando"; p.total=tarefas.length; p.feitos=0; renderImp();
@@ -4158,7 +4298,7 @@ async function gravarImp(){
   const muds=p.mud.slice(); if(p.aplicarAtras) p.atras.forEach(a=>{const m=muds.find(x=>x.id===a.id); if(m) m.para=a.para; else muds.push({id:a.id,l:a.l,camp:{},de:a.de,para:a.para,baseHist:a.baseHist});});
   muds.forEach(m=>tarefas.push(()=>{const d=docs.get(m.id)||{};const ent=[];const patch={...m.camp};
     Object.keys(m.camp).forEach(k=>{if(k==="rfInfo"){if(d.rfInfo&&d.rfInfo.em)ent.push({tipo:"rfdia",de:rfDiaDe(d.rfInfo),para:m.camp.rfInfo.dia,em,reg:now,por,origem:"base"});else ent.push({tipo:"rf",de:false,para:true,em,reg:now,por,origem:"base"});}else if(k!=="obs")ent.push({tipo:k,de:d[k]==null?"":d[k],para:m.camp[k]==null?"":m.camp[k],em,reg:now,por,origem:"base"});});
-    if(m.para!=null){patch.status=m.para;ent.push({tipo:"status",de:m.de,para:m.para,em,reg:now,por,origem:"base"});}
+    if(m.para!=null){patch.status=m.para;ent.push({tipo:"status",de:m.de,para:m.para,em,reg:now,por,origem:"base"}); if(m.para===0&&m.de!==0) cancelarCampos(d,patch,ent[ent.length-1]);}
     patch.hist=(m.baseHist||(Array.isArray(d.hist)?d.hist:[])).concat(ent);if(m.para==null&&m.histMudou){const u=ultimoStatus(m.baseHist);if(u!=null)patch.status=u;}patch.atualizadoEm=now;patch.atualizadoPor=por;
     return db.collection("cargas").doc(m.id).update(patch);}));
   if(p.removerFora) p.foraTodos.forEach(id=>tarefas.push(()=>db.collection("cargas").doc(id).delete()));
@@ -4188,7 +4328,12 @@ function renderCfg(){
   $("#modal").innerHTML=`<div class="modal"><div class="mbox" role="dialog" aria-modal="true" aria-label="Regras do painel"><div class="mw">
     <div class="dhead"><div><span class="label">Regras do painel</span><h2>Prazos e feriados</h2><span class="small">${modoLocal?"Ficam salvas neste navegador e vão junto na planilha ao clicar em Baixar base.":"Valem para toda a equipe. Só quem edita o painel pode mudar."}</span></div><button class="x" data-mclose="1" aria-label="Fechar">×</button></div>
     <div class="fgrid"><label>Dias úteis antes da agenda para entrar no cronograma<input type="number" id="cfreg" min="1" max="20" value="${esc(c.regraDias)}"></label>
-    <label>Alerta "Atenção" quando faltam até (dias úteis)<input type="number" id="cfat" min="0" max="10" value="${esc(c.atencaoDias)}"></label></div>
+    <label>Aviso de R.F. pendente quando faltam até (dias úteis) para o cronograma<input type="number" id="cfat" min="0" max="10" value="${esc(c.atencaoDias)}"></label></div>
+    <fieldset class="fset veicset"><legend class="label">Veículo do envio (paletes)</legend><div class="fgrid fg3">
+      <label>Truck até<input type="number" id="cfvt" min="1" max="99" value="${esc(c.veic.truck)}"></label>
+      <label>Truckão até<input type="number" id="cfvk" min="1" max="99" value="${esc(c.veic.truckao)}"></label>
+      <label>Carreta até<input type="number" id="cfvc" min="1" max="99" value="${esc(c.veic.carreta)}"></label></div>
+      <span class="small">Acima do limite da carreta, o painel avisa que o envio precisa de 2 veículos. Conta os paletes reais (PBR + CHEP); sem eles, os do WMS.</span></fieldset>
     <label class="ck cfter"><input type="checkbox" id="cfter" ${c.regraTerca?"checked":""}><span><b>Regra da terça</b>: carga com agenda na terça entra no cronograma até o <b>sábado</b>, para produzir no fim de semana e expedir na segunda.</span></label>
     <label style="display:grid;gap:4px;font-size:13px;font-weight:600">Feriados e dias sem expediente, além dos nacionais (um por linha, dd/mm/aaaa)<textarea id="cffer" style="min-height:120px;font-family:var(--mono)">${esc(c.fer)}</textarea></label>
     <span class="small">Já incluídos automaticamente: Confraternização, Sexta-feira Santa, Tiradentes, Dia do Trabalho, Independência, N. Sra. Aparecida, Finados, Proclamação da República, Consciência Negra e Natal. Carnaval e Corpus Christi não estão incluídos.</span>
@@ -4207,10 +4352,12 @@ async function mudarRegra(delta,campo){
 }
 async function salvarCfg(){
   const reg=parseInt($("#cfreg").value,10), at=parseInt($("#cfat").value,10), rfd=cfg.rfDias;
+  const vt=parseInt($("#cfvt").value,10), vk=parseInt($("#cfvk").value,10), vc=parseInt($("#cfvc").value,10);
+  if(!(vt>=1&&vk>vt&&vc>vk&&vc<=99)){$("#cfmsg").textContent="Veículo: use números crescentes (Truck < Truckão < Carreta).";return;}
   const linhas=$("#cffer").value.split(/\n|;|,/).map(s=>s.trim()).filter(Boolean); const fer=[]; const bad=[];
   linhas.forEach(s=>{const m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);if(m)fer.push(iso(+m[3],+m[2],+m[1]));else bad.push(s);});
   if(!(reg>=1&&reg<=20)||!(at>=0&&at<=10)||!(rfd>=0&&rfd<=10)||bad.length){$("#cfmsg").textContent=bad.length?"Data inválida: "+bad[0]:"Confira os números.";return;}
-  try{ await db.doc("config/geral").set({regraDias:reg,rfDias:rfd,atencaoDias:at,regraTerca:!!($("#cfter")&&$("#cfter").checked),feriadosExtras:[...new Set(fer)].sort(),atualizadoEm:new Date().toISOString(),atualizadoPor:meId||null}); cfgOpen=false; renderCfg(); marcarSujo(true); setToast(modoLocal?"Regras salvas. Clique em Baixar base para levar as regras na planilha.":"Regras salvas para toda a equipe."); }
+  try{ await db.doc("config/geral").set({veic:{truck:vt,truckao:vk,carreta:vc},regraDias:reg,rfDias:rfd,atencaoDias:at,regraTerca:!!($("#cfter")&&$("#cfter").checked),feriadosExtras:[...new Set(fer)].sort(),atualizadoEm:new Date().toISOString(),atualizadoPor:meId||null}); cfgOpen=false; renderCfg(); marcarSujo(true); setToast(modoLocal?"Regras salvas. Clique em Baixar base para levar as regras na planilha.":"Regras salvas para toda a equipe."); }
   catch(e){ $("#cfmsg").textContent=erroTxt(e); }
 }
 
@@ -4250,11 +4397,14 @@ document.addEventListener("click",e=>{
   const lj=t.closest("[data-loja]"); if(lj){lojaF=lojaF===lj.dataset.loja?"":lj.dataset.loja;render();return;}
   const op=t.closest("[data-open]"); if(op){abrir(op.dataset.open);return;}
   const adv=t.closest("[data-adv]"); if(adv){avancar(adv.dataset.adv);return;}
+  const gqa=t.closest("[data-gqabre]"); if(gqa){gqAberta=gqa.dataset.gqabre; if(openId) renderDrawerInfo(); if(view()==="validacao") render(); setTimeout(()=>{const x=document.getElementById("gqobs-"+gqAberta);if(x)x.focus();},30); return;}
+  if(t.closest("[data-gqfecha]")){gqAberta=null; if(openId) renderDrawerInfo(); if(view()==="validacao") render(); return;}
+  const gqd=t.closest("[data-gqdesf]"); if(gqd){desfazerGq(gqd.dataset.gqdesf);return;}
+  const dcc=t.closest("[data-desfcanc]"); if(dcc){desfazerCancel(dcc.dataset.desfcanc);return;}
   const vz=t.closest("[data-visao]"); if(vz){visao=vz.dataset.visao;try{localStorage.setItem("painel-visao",visao);}catch(_){}render();return;}
   const cl=t.closest("[data-col]"); if(cl){const k=cl.dataset.col; colsAbertas.has(k)?colsAbertas.delete(k):colsAbertas.add(k); guardaCols(); render(); return;}
   const ca=t.closest("[data-cols]"); if(ca){ if(ca.dataset.cols==="abrir") colsAbertas=new Set(["1","2","3","env"]); else colsAbertas.clear(); guardaCols(); render(); return;}
   const rf1=t.closest("[data-rf1]"); if(rf1){const d=docs.get(rf1.dataset.rf1); marcarRF([rf1.dataset.rf1],!(d&&d.rfInfo&&d.rfInfo.em)); return;}
-  const xe=t.closest("[data-expenv]"); if(xe){expedirEnvio(xe.dataset.expenv);return;}
   const mg=t.closest("[data-msg]"); if(mg){const r=allRows.find(x=>x.id===mg.dataset.msg); if(r) msgTipo=r.cod===1?"rf":"exp"; if(r) abrirMensagens(r.envio?allRows.filter(x=>x.envio===r.envio&&x.cod!==0):[r]); return;}
   const mt=t.closest("[data-msgt]"); if(mt){msgTipo=mt.dataset.msgt; abrirMensagens(msgLista); return;}
   if(t.closest("#txtcopiar")){copiarTexto();return;}
@@ -4304,13 +4454,14 @@ document.addEventListener("click",e=>{
   if(t.closest("#ddelno")){dConfirmDel=false;renderDrawer();return;}
   if(t.closest("#ddel2")){excluir();return;}
   if(t.closest("#impok")){gravarImp();return;}
-  if(t.closest("#cfg")){cfgOpen=true;cfgDraft={regraDias:cfg.regraDias,rfDias:cfg.rfDias,atencaoDias:cfg.atencaoDias,regraTerca:cfg.regraTerca,fer:(cfg.feriadosExtras||[]).map(brA).join("\n")};renderCfg();return;}
+  if(t.closest("#cfg")){cfgOpen=true;cfgDraft={veic:{...cfg.veic},regraDias:cfg.regraDias,rfDias:cfg.rfDias,atencaoDias:cfg.atencaoDias,regraTerca:cfg.regraTerca,fer:(cfg.feriadosExtras||[]).map(brA).join("\n")};renderCfg();return;}
   if(t.closest("#cfsave")){salvarCfg();return;}
   const rgb=t.closest("[data-regra]"); if(rgb&&!rgb.disabled){mudarRegra(Number(rgb.dataset.regra),"regraDias");return;}
   const rfb=t.closest("[data-rf]"); if(rfb&&!rfb.disabled){mudarRegra(Number(rfb.dataset.rf),"rfDias");return;}
 });
 document.addEventListener("submit",e=>{
   const f=e.target;
+  if(f.dataset&&f.dataset.gqform){e.preventDefault(); const b=f.querySelector("button[type=submit]"); if(b){b.disabled=true;b.textContent="Salvando…";} salvarGq(f.dataset.gqform,f.obs.value); return;}
   if(f.dataset&&f.dataset.motform){e.preventDefault(); const mo=f.motivo.value, tx=f.texto.value.trim(); const m=$("#dmmsg");
     if(mo==="Outro"&&!tx){if(m)m.textContent="Descreva o motivo no campo Detalhe."; f.texto.focus(); return;}
     salvarMotivo(f.dataset.motform,mo,tx); return;}
@@ -4400,7 +4551,7 @@ document.addEventListener("keydown",e=>{if(tourI>=0&&e.key==="Escape"){e.stopPro
 
 /* ================= ponte com as abas online ================= */
 window.PAINEL_API={ST,cargas:()=>allRows,busca:()=>busca,rerender:()=>{if(!openId)render();else{render();}},toast:(t,e)=>setToast(t,e),cfg:()=>cfg,
-  abrirRegras:()=>{cfgOpen=true;cfgDraft={regraDias:cfg.regraDias,rfDias:cfg.rfDias,atencaoDias:cfg.atencaoDias,regraTerca:cfg.regraTerca,fer:(cfg.feriadosExtras||[]).map(brA).join("\n")};renderCfg();}};
+  abrirRegras:()=>{cfgOpen=true;cfgDraft={veic:{...cfg.veic},regraDias:cfg.regraDias,rfDias:cfg.rfDias,atencaoDias:cfg.atencaoDias,regraTerca:cfg.regraTerca,fer:(cfg.feriadosExtras||[]).map(brA).join("\n")};renderCfg();}};
 
 /* ================= inicialização ================= */
 async function iniciar(){

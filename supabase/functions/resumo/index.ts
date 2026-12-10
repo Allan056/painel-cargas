@@ -1,7 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import * as XLSX from "npm:xlsx@0.18.5";
 
-// Painel de Cargas · e-mails automáticos (resumo diário, relatório semanal de uso, relatório mensal e alertas imediatos) · v7
+// Painel de Cargas · e-mails automáticos (resumo diário, relatório semanal de uso, relatório mensal e alertas imediatos) · v8
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-key",
@@ -53,7 +53,14 @@ function prazos(ag: number, regra: number, rfd: number, terca: boolean, cal: Ret
   return { lim, rf: cal.menosUteis(lim, rfd) };
 }
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
-const ST: Record<number, string> = { 1: "Aguardando cronograma", 2: "Próxima a produzir", 3: "Em produção", 4: "Produzida", 5: "Expedida", 6: "Entregue", 0: "Cancelada" };
+const ST: Record<number, string> = { 1: "Aguardando produção", 2: "Aguardando produção", 3: "Em produção", 4: "Produzida", 5: "Produzida", 6: "Entregue", 0: "Cancelada" };
+// v8: status que vale hoje (mesma regra do painel): etapas antigas viram as novas; na data do cronograma → Em produção; Produzida e chegou a agenda → Entregue
+function codEf(s: number, ag: number | null, lim: number | null, hoje: number) {
+  let c = s === 2 ? 1 : s === 5 ? 4 : s;
+  if (c === 1 && lim != null && hoje >= lim) c = 3;
+  if (c === 4 && ag != null && hoje >= ag) c = 6;
+  return c;
+}
 
 // ---------- pedaços do e-mail ----------
 const kpi = (l: string, v: string, cor = "#17212b") =>
@@ -81,18 +88,18 @@ async function montarDiario(db: any, dia: string) {
   const cal = calendario(g.feriadosExtras ?? []);
   const hoje = dayOf(dia)!;
   type L = { carga: string; envio: string; galpao: string; loja: string; agenda: string | null; status: number; volume: number | null; rf_info?: unknown; lim?: number; rf?: number; exp?: number };
-  const ab: L[] = (cargas ?? []).filter((c: L) => c.status >= 1 && c.status <= 4 && c.agenda).map((c: L) => {
-    const ag = dayOf(c.agenda)!; const p = prazos(ag, regra, rfd, terca, cal); return { ...c, lim: p.lim, rf: p.rf, exp: ag - 1 };
-  });
+  const ab: L[] = (cargas ?? []).filter((c: L) => c.status >= 1 && c.status <= 5 && c.agenda).map((c: L) => {
+    const ag = dayOf(c.agenda)!; const p = prazos(ag, regra, rfd, terca, cal); return { ...c, status: codEf(c.status, ag, p.lim, hoje), lim: p.lim, rf: p.rf, exp: ag - 1 };
+  }).filter((c: L) => c.status >= 1 && c.status <= 4);
   // R.F. não tem prazo: fica pendente até ser informado, em qualquer dia antes do cronograma
   const rfOk = (c: L) => !!(c.rf_info && (c.rf_info as { em?: string }).em);
-  const rfPend = ab.filter((c) => c.status === 1 && !rfOk(c) && c.lim! >= hoje);
+  const rfPend = ab.filter((c) => c.status === 1 && !rfOk(c));
   const rfDia = (c: L) => { const x = c.rf_info as { em?: string; dia?: string } | null; if (!x || !x.em) return "pendente"; if (x.dia) return "informado " + br(x.dia); const t = new Date(new Date(x.em).getTime() - 3 * 36e5); return "informado " + br(t.toISOString().slice(0, 10)); };
-  const cronoHoje = ab.filter((c) => c.status === 1 && c.lim === hoje);
-  const expHoje = ab.filter((c) => c.status >= 2 && c.exp === hoje);
-  const cronoAtras = ab.filter((c) => c.status === 1 && c.lim! < hoje);
-  const expAtras = ab.filter((c) => c.status >= 2 && c.exp! < hoje);
-  const semAgenda = (cargas ?? []).filter((c: L) => c.status >= 1 && c.status <= 4 && !c.agenda);
+  const cronoHoje = ab.filter((c) => c.status === 3 && c.lim === hoje);
+  const expHoje = ab.filter((c) => c.status >= 3 && c.exp === hoje);
+  const cronoAtras = ab.filter((c) => c.status === 3 && !rfOk(c) && c.lim! <= hoje);
+  const expAtras = ab.filter((c) => c.status === 3 && c.exp! < hoje);
+  const semAgenda = (cargas ?? []).filter((c: L) => c.status >= 1 && c.status <= 5 && !c.agenda);
   const atrasadas = cronoAtras.length + expAtras.length;
   const ord = (l: L[]) => l.sort((a, b) => String(a.agenda).localeCompare(String(b.agenda)) || a.envio.localeCompare(b.envio));
   const lin = (l: L[], extra?: (c: L) => string) => ord(l).map((c) => [c.carga, c.envio || "—", c.galpao || "—", `${br(c.agenda)} (${WD[new Date(dayOf(c.agenda)! * 864e5).getUTCDay()]})`, ST[c.status] ?? "", c.volume == null ? "—" : String(c.volume), ...(extra ? [extra(c)] : [])]);
@@ -103,26 +110,26 @@ async function montarDiario(db: any, dia: string) {
   <p style="margin:0 0 14px;color:#5d6b78">Painel de Cargas – Envios Mercado Livre</p>
   <table cellspacing="6" style="width:100%"><tr>
     ${kpi("R.F. pendente", String(rfPend.length), "#17212b")}
-    ${kpi("Entrar no cronograma", String(cronoHoje.length), cronoHoje.length ? "#e0681f" : "#17212b")}
+    ${kpi("Entram em produção", String(cronoHoje.length), cronoHoje.length ? "#e0681f" : "#17212b")}
     ${kpi("Expedir hoje", String(expHoje.length), expHoje.length ? "#1d5fa8" : "#17212b")}
     ${kpi("Atrasadas", String(atrasadas), atrasadas ? "#c62828" : "#17212b")}
   </tr></table>
   ${pal ? `<p style="margin:10px 0 0;font-size:14px;padding:10px 12px;border-radius:8px;background:${pal.nivel === "limite" ? "#fbe3e3" : pal.nivel === "aviso" ? "#fdf4dd" : "#f3f5f7"}"><b>Saldo de paletes PBR a devolver: ${pal.saldo} de ${pal.limite}</b>${pal.nivel === "limite" ? " · <b style=\"color:#c62828\">limite atingido: pedir o retorno dos paletes</b>" : pal.nivel === "aviso" ? " · perto do limite: programar o pedido de retorno" : ""}${pal.proj > pal.saldo ? ` · com as cargas já agendadas chega a ${pal.proj}` : ""}</p>` : ""}
-  ${secao("Entrar no cronograma hoje", cronoHoje.length)}${tabela([...cab, "R.F."], lin(cronoHoje, rfDia))}
+  ${secao("Entram em produção hoje", cronoHoje.length)}${tabela([...cab, "R.F."], lin(cronoHoje, rfDia))}
   ${secao("R.F. pendente", rfPend.length)}${tabela([...cab, "Cronograma até"], lin(rfPend, (c) => br(isoOf(c.lim!))))}
   ${secao("Expedir hoje", expHoje.length)}${tabela(cab, lin(expHoje))}
   <h2 style="margin:22px 0 4px;color:#c62828">Atrasadas (${atrasadas})</h2>
-  ${secao("Fora do prazo do cronograma", cronoAtras.length, "#c62828")}${tabela([...cab, "Cronograma até"], lin(cronoAtras, (c) => br(isoOf(c.lim!))))}
+  ${secao("R.F. não informado (cronograma já chegou)", cronoAtras.length, "#c62828")}${tabela([...cab, "Cronograma"], lin(cronoAtras, (c) => br(isoOf(c.lim!))))}
   ${secao("Expedição atrasada", expAtras.length, "#c62828")}${tabela([...cab, "Expedir em"], lin(expAtras, (c) => br(isoOf(c.exp!))))}
   ${semAgenda.length ? secao("Aguardando envio e agenda", semAgenda.length) + tabela(["Carga", "Galpão", "Status"], semAgenda.map((c: L) => [c.carga, c.galpao || "—", ST[c.status] ?? ""])) : ""}
   ${secao("Ocorrências abertas", (ocs ?? []).length)}${tabela(["Dia", "Tipo", "Carga", "Descrição", "Aberta por"], (ocs ?? []).map((o: { dia: string; tipo: string; carga: string; envio: string; descricao: string; aberta_por_nome: string }) => [br(o.dia), o.tipo, o.carga || o.envio || "—", o.descricao, o.aberta_por_nome || ""]))}
   ${botao("Abrir o Painel de Cargas")}
   ${rodape("E-mails automáticos")}
 </div>`;
-  const assunto = `Cargas ${brA(dia)} · R.F. pendente ${rfPend.length} · cronograma ${cronoHoje.length} · expedir ${expHoje.length} · atrasadas ${atrasadas}`;
+  const assunto = `Cargas ${brA(dia)} · R.F. pendente ${rfPend.length} · entram em produção ${cronoHoje.length} · expedir ${expHoje.length} · atrasadas ${atrasadas}`;
   const nomes = (l: L[]) => l.length ? ord(l).map((c) => c.carga + (c.galpao ? " (" + c.galpao + ")" : "")).join(", ") : "nenhuma";
   const teams = [
-    `**Entrar no cronograma hoje (${cronoHoje.length}):** ${cronoHoje.length ? ord(cronoHoje).map((c) => c.carga + (c.galpao ? " (" + c.galpao + ")" : "") + " · R.F. " + rfDia(c)).join(", ") : "nenhuma"}`,
+    `**Entram em produção hoje (${cronoHoje.length}):** ${cronoHoje.length ? ord(cronoHoje).map((c) => c.carga + (c.galpao ? " (" + c.galpao + ")" : "") + " · R.F. " + rfDia(c)).join(", ") : "nenhuma"}`,
     `**R.F. pendente (${rfPend.length}):** ${nomes(rfPend)}`,
     `**Expedir hoje (${expHoje.length}):** ${nomes(expHoje)}`,
     `**Atrasadas (${atrasadas}):** ${nomes([...cronoAtras, ...expAtras])}`,
@@ -353,14 +360,18 @@ async function montarMensal(db: any, mes: string) {
   const regra = Number(g.regraDias ?? 3), rfd = Number(g.rfDias ?? 1), terca = g.regraTerca !== false, cal = calendario(g.feriadosExtras ?? []);
   const comOc = new Set((ocs ?? []).map((o: { carga: string }) => String(o.carga)));
   // deno-lint-ignore no-explicit-any
-  const l = (cargas ?? []).filter((c: any) => c.status !== 0);
+  const hojeN = dayOf(hojeSP())!;
+  // deno-lint-ignore no-explicit-any
+  const l = (cargas ?? []).filter((c: any) => c.status !== 0).map((c: any) => { const ag = dayOf(c.agenda)!; return { ...c, status: codEf(c.status, ag, prazos(ag, regra, rfd, terca, cal).lim, hojeN) }; });
   let otOk = 0, otN = 0, enOk = 0, enN = 0, crOk = 0, crN = 0, vol = 0; const mot = new Map<string, number>(); const porG = new Map<string, { n: number; ok: number }>();
   // deno-lint-ignore no-explicit-any
   l.forEach((c: any) => {
     vol += Number(c.volume ?? 0); const ag = dayOf(c.agenda)!; const { m, entrada } = marcos(c.hist);
     if (entrada) { crN++; if (dayOf(entrada)! <= prazos(ag, regra, rfd, terca, cal).lim) crOk++; }
-    if (m[6]) { enN++; if (dayOf(m[6])! <= ag) enOk++; }
-    if (c.status === 6 && m[5]) { otN++; const ok = dayOf(m[5])! <= ag - 1 && !comOc.has(String(c.carga)); if (ok) otOk++;
+    const ent6 = m[6] ?? (c.status === 6 ? c.agenda : null);
+    if (ent6) { enN++; if (dayOf(ent6)! <= ag) enOk++; }
+    const pronta = m[5] ?? m[4];
+    if (c.status === 6 && pronta) { otN++; const ok = dayOf(pronta)! <= ag - 1 && !comOc.has(String(c.carga)); if (ok) otOk++;
       const k = c.galpao || "Sem galpão"; const x = porG.get(k) ?? { n: 0, ok: 0 }; x.n++; if (ok) x.ok++; porG.set(k, x); }
     const mv = c.motivo_atraso?.motivo; if (mv) mot.set(mv, (mot.get(mv) ?? 0) + 1);
   });
@@ -372,11 +383,11 @@ async function montarMensal(db: any, mes: string) {
   <table cellspacing="6" style="width:100%"><tr>
     ${kpi("OTIF de expedição", pctTxt(otOk, otN), otN && otOk / otN < 0.9 ? "#c62828" : "#17212b")}
     ${kpi("Entrega na agenda", pctTxt(enOk, enN))}
-    ${kpi("Cronograma no prazo", pctTxt(crOk, crN))}
+    ${kpi("Entregues", String(l.filter((c: { status: number }) => c.status === 6).length))}
     ${kpi("Cargas", String(l.length))}
   </tr></table>
   <p style="font-size:14px">${ent} entregues, ${l.length - ent} em aberto, ${can} canceladas · ${vol.toLocaleString("pt-BR")} paletes · ${(ocs ?? []).length} ocorrências registradas no mês.</p>
-  <p style="font-size:13px;color:#5d6b78">OTIF de expedição: das ${otN} cargas entregues com data de expedição, ${otOk} saíram até a véspera da agenda e não tiveram ocorrência.</p>
+  <p style="font-size:13px;color:#5d6b78">OTIF de expedição: das ${otN} cargas entregues com data de produção finalizada, ${otOk} ficaram prontas até a véspera da agenda e não tiveram ocorrência.</p>
   ${secao("OTIF por galpão", porG.size)}${tabela(["Galpão", "Entregues", "No prazo e sem ocorrência", "OTIF"], [...porG.entries()].map(([k, x]) => [k, String(x.n), String(x.ok), pctTxt(x.ok, x.n)]))}
   ${secao("Motivos de atraso", motL.reduce((a, x) => a + x[1], 0))}${tabela(["Motivo", "Cargas"], motL.map(([k, n]) => [k, String(n)]))}
   ${botao("Abrir os Indicadores")}
@@ -388,13 +399,20 @@ async function montarMensal(db: any, mes: string) {
 // ---------- v7: cargas atrasadas ainda não avisadas ----------
 // deno-lint-ignore no-explicit-any
 async function atrasadasNovas(db: any, dia: string) {
-  const { data, error } = await db.from("cargas").select("id,carga,envio,galpao,loja,agenda,status,volume,motivo_atraso").is("arquivado_em", null).gte("status", 1).lte("status", 4).not("agenda", "is", null);
+  const [{ data, error }, { data: cfgRows }] = await Promise.all([
+    db.from("cargas").select("id,carga,envio,galpao,loja,agenda,status,volume,motivo_atraso").is("arquivado_em", null).gte("status", 1).lte("status", 5).not("agenda", "is", null),
+    db.from("cargas_config").select("chave,valor").eq("chave", "geral"),
+  ]);
   if (error) throw error;
   const hoje = dayOf(dia)!;
+  const g = (cfgRows?.[0]?.valor ?? {}) as { regraDias?: number; rfDias?: number; feriadosExtras?: string[]; regraTerca?: boolean };
+  const cal = calendario(g.feriadosExtras ?? []);
   // deno-lint-ignore no-explicit-any
-  const atr = (data ?? []).filter((c: any) => { const ag = dayOf(c.agenda)!; return (c.status > 1 && hoje > ag - 1) || (c.status === 1 && hoje > ag); })
+  const atr = (data ?? []).map((c: any) => { const ag = dayOf(c.agenda)!; return { ...c, status: codEf(c.status, ag, prazos(ag, Number(g.regraDias ?? 3), Number(g.rfDias ?? 1), g.regraTerca !== false, cal).lim, hoje) }; })
     // deno-lint-ignore no-explicit-any
-    .map((c: any) => ({ ...c, chave: `${c.id}:${c.agenda}`, tipoAtraso: c.status > 1 ? "Expedição atrasada" : "Entrega atrasada" }));
+    .filter((c: any) => c.status === 3 && hoje > dayOf(c.agenda)! - 1)
+    // deno-lint-ignore no-explicit-any
+    .map((c: any) => ({ ...c, chave: `${c.id}:${c.agenda}`, tipoAtraso: "Expedição atrasada (não ficou pronta até a véspera)" }));
   if (!atr.length) return [];
   // deno-lint-ignore no-explicit-any
   const { data: ja } = await db.from("alertas_enviados").select("chave").eq("tipo", "atrasada").in("chave", atr.map((c: any) => c.chave));
