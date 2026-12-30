@@ -42,6 +42,7 @@ function docDe(r){
     volume:(typeof r.volume==="number"?r.volume:null),pbr:(typeof r.pbr==="number"?r.pbr:null),chep:(typeof r.chep==="number"?r.chep:null),rfInfo:r.rf_info&&r.rf_info.em?r.rf_info:null,motivoAtraso:r.motivo_atraso&&r.motivo_atraso.motivo?r.motivo_atraso:null,
     unidades:(typeof r.unidades==="number"?r.unidades:null),itens:r.itens&&Array.isArray(r.itens.lista)?r.itens:null,
     validacaoGq:r.validacao_gq&&r.validacao_gq.em?r.validacao_gq:null,
+    conferenciaGq:r.conferencia_gq&&Array.isArray(r.conferencia_gq.itens)?r.conferencia_gq:null,
     obs:r.obs||"",status:(typeof r.status==="number"?r.status:1),
     hist:Array.isArray(r.hist)?r.hist:[],criadoEm:r.criado_em||"",atualizadoEm:r.atualizado_em||"",atualizadoPor:r.atualizado_por||null};
 }
@@ -54,14 +55,18 @@ const CAMPOS={envio:v=>String(v==null?"":v),carga:v=>String(v==null?"":v),galpao
   motivoAtraso:v=>v&&v.motivo?{motivo:String(v.motivo).slice(0,80),texto:String(v.texto||"").slice(0,200),em:String(v.em||""),por:v.por||null,porNome:v.porNome||""}:null,
   unidades:v=>(v===null||v===undefined||v==="")?null:(Number.isFinite(Number(v))&&Number(v)>=0?Math.round(Number(v)):null),
   itens:v=>v&&Array.isArray(v.lista)?{em:String(v.em||"").slice(0,10),lista:v.lista.slice(0,500).map(x=>({l:String(x.l||"").slice(0,10),sku:String(x.sku||"").slice(0,30),ped:Math.round(Number(x.ped)||0),aj:Math.round(Number(x.aj)||0),p:x.p==null?null:Math.ceil(Number(x.p)||0)}))}:null,
-  validacaoGq:v=>v&&v.em?{em:String(v.em),por:v.por||null,nome:String(v.nome||"").slice(0,80),obs:String(v.obs||"").slice(0,300)}:null,
+  validacaoGq:v=>v&&v.em?{em:String(v.em),por:v.por||null,nome:String(v.nome||"").slice(0,80),obs:String(v.obs||"").slice(0,500),...(v.res&&typeof v.res==="object"?{res:v.res}:{})}:null,
+  conferenciaGq:v=>{ if(!(v&&Array.isArray(v.itens))) return null; const dt=x=>/^\d{4}-\d{2}-\d{2}$/.test(String(x||""))?String(x):"", NC=["Avaria","Embalagem amassada","Palete quebrado","Palete tombado","Strech","Sujidades","Contaminação (fezes)","Outra"];
+    return {em:String(v.em||""),por:v.por||null,nome:String(v.nome||"").slice(0,80),email:String(v.email||"").slice(0,120),turno:/^[123]$/.test(String(v.turno||""))?String(v.turno):"",obs:String(v.obs||"").slice(0,500),
+    itens:v.itens.slice(0,400).map(it=>{const nc=Array.isArray(it.nc)?NC.filter(n=>it.nc.includes(n)):[]; return {sku:String(it.sku||"").slice(0,30),...(it.manual?{manual:true}:{}),...(nc.length?{nc}:{}),...(nc.includes("Outra")&&it.nco?{nco:String(it.nco).slice(0,80)}:{}),lotes:(Array.isArray(it.lotes)?it.lotes:[]).slice(0,20).map(l=>({v:dt(l.v),f:dt(l.f),lt:String(l.lt||"").slice(0,30),q:Number.isInteger(l.q)&&l.q>=0?l.q:null}))};})}; },
   obs:v=>String(v==null?"":v),status:v=>Number(v),hist:v=>Array.isArray(v)?v:[]};
 function linhaDe(d,completa){
   const o={};
-  Object.keys(CAMPOS).forEach(k=>{ if(Object.prototype.hasOwnProperty.call(d,k)) o[k]=CAMPOS[k](d[k]); else if(completa&&k!=="motivoAtraso"&&k!=="validacaoGq") o[k]=CAMPOS[k](k==="status"?1:undefined); });
+  Object.keys(CAMPOS).forEach(k=>{ if(Object.prototype.hasOwnProperty.call(d,k)) o[k]=CAMPOS[k](d[k]); else if(completa&&k!=="motivoAtraso"&&k!=="validacaoGq"&&k!=="conferenciaGq") o[k]=CAMPOS[k](k==="status"?1:undefined); });
   if("rfInfo" in o){o.rf_info=o.rfInfo;delete o.rfInfo;}
   if("motivoAtraso" in o){o.motivo_atraso=o.motivoAtraso;delete o.motivoAtraso;}
   if("validacaoGq" in o){o.validacao_gq=o.validacaoGq;delete o.validacaoGq;}
+  if("conferenciaGq" in o){o.conferencia_gq=o.conferenciaGq;delete o.conferenciaGq;}
   return o;
 }
 
@@ -308,7 +313,7 @@ const CAMPO_NOME={envio:"Envio",carga:"Carga",galpao:"Galpão",loja:"Loja destin
   tipo:"Tipo",descricao:"Descrição",solucao:"Solução",dia:"Dia",perfil:"Perfil",equipe:"Equipe",funcao:"Função",usuario:"Usuário",
   regraDias:"Dias úteis antes da agenda",rfDias:"R.F. antes do cronograma",atencaoDias:"Dias de atenção",feriadosExtras:"Feriados extras",
   equipes:"Equipes",funcoes:"Funções",lojas:"Lojas destino",galpoes:"Galpões",tiposOcorrencia:"Tipos de ocorrência",diario:"Resumo diário",semanal:"Relatório semanal",
-  pbr:"Paletes PBR",chep:"Paletes CHEP",rf_info:"R.F. informado",regraTerca:"Regra da terça",limite:"Limite de PBR",aviso:"Aviso de PBR",corte:"Data de corte",destinatarios:"Quem recebe",
+  pbr:"Paletes PBR",chep:"Paletes CHEP",rf_info:"R.F. informado",conferencia_gq:"Conferência G.Q",validacao_gq:"Validação G.Q",regraTerca:"Regra da terça",limite:"Limite de PBR",aviso:"Aviso de PBR",corte:"Data de corte",destinatarios:"Quem recebe",
   alertaEmail:"Alerta por e-mail",alertaTeams:"Alerta no Teams",teams:"Teams",teamsConfigurado:"Teams configurado"};
 const ALVO_NOME={carga:"Cargas",ocorrencia:"Ocorrências",paletes:"Paletes",perfil:"Usuários",regras:"Regras",cadastro:"Cadastro",emails:"E-mails e alertas"};
 const DIAS_SEM=["","segunda","terça","quarta","quinta","sexta","sábado","domingo"];
@@ -317,6 +322,7 @@ function valorTxt(campo,v){
   if(campo==="status"){const st=API().ST; return st&&st[v]?st[v].nome:String(v);}
   if(campo==="perfil") return PERFIL_NOME[v]||String(v);
   if(campo==="rf_info") return v&&v.em?"informado em "+dtHora(v.em):"—";
+  if(campo==="validacao_gq") return v&&v.em?"validada em "+dtHora(v.em)+(v.nome?" por "+v.nome:""):"—";
   if(typeof v==="boolean") return v?"sim":"não";
   if(["rot","agenda","dia"].includes(campo)) return brA(v);
   if(Array.isArray(v)) return v.map(x=>typeof x==="object"?(x.codigo?x.codigo+(x.nome?" "+x.nome:""):JSON.stringify(x)):String(x)).join(", ")||"—";
@@ -889,7 +895,9 @@ async function conectar(){
       carregarSkus();
       let skuT=null; sb.channel("skus").on("postgres_changes",{event:"*",schema:"public",table:"skus"},()=>{clearTimeout(skuT);skuT=setTimeout(carregarSkus,1500);}).subscribe();
       const salvarSkus=async lista=>{ for(let i=0;i<lista.length;i+=500){ const {error}=await sb.from("skus").upsert(lista.slice(i,i+500).map(x=>({sku:String(x.sku).slice(0,30),descricao:String(x.desc).slice(0,200)})),{onConflict:"sku"}); if(error) throw error; } await carregarSkus(); };
-      return {db:store.db,skus:()=>skus,salvarSkus,user,uid,nome:pf.usuario,perfil:nivel,master,nivel,nivelNome:PERFIL_NOME[nivel]||nivel,podeAlterar:pode,admin:master,pode:podeK,
+      const gqCarga=async n=>{ const {data,error}=await sb.from("cargas").select("id,carga,envio,galpao,loja,agenda,itens,validacao_gq,conferencia_gq").eq("carga",String(n)).limit(1); if(error) throw error; return (data||[])[0]||null; };
+      const gqArquivadas=async(de,ate)=>{ const {data,error}=await sb.from("cargas").select("*").not("arquivado_em","is",null).not("validacao_gq","is",null).gte("agenda",de).lte("agenda",ate).order("agenda",{ascending:false}).limit(300); if(error) throw error; return (data||[]).map(r=>({id:r.id,doc:docDe(r)})); };
+      return {db:store.db,skus:()=>skus,salvarSkus,gqCarga,gqArquivadas,user,uid,nome:pf.usuario,perfil:nivel,master,nivel,nivelNome:PERFIL_NOME[nivel]||nivel,podeAlterar:pode,admin:master,pode:podeK,
         equipe:pf.equipe||"",funcao:pf.funcao||"",aoVivo:store.aoVivo,email:(session.user&&session.user.email)||"",criadoEm:(session.user&&session.user.created_at)||"",
         trocarSenha:()=>trocarSenha(sb),
         sair:async()=>{try{await sb.auth.signOut();}catch(_){} try{localStorage.removeItem("painel-cargas-auth");}catch(_){} location.reload();}};

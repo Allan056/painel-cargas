@@ -57,6 +57,7 @@ function docDe(r){
     volume:(typeof r.volume==="number"?r.volume:null),pbr:(typeof r.pbr==="number"?r.pbr:null),chep:(typeof r.chep==="number"?r.chep:null),rfInfo:r.rf_info&&r.rf_info.em?r.rf_info:null,motivoAtraso:r.motivo_atraso&&r.motivo_atraso.motivo?r.motivo_atraso:null,
     unidades:(typeof r.unidades==="number"?r.unidades:null),itens:r.itens&&Array.isArray(r.itens.lista)?r.itens:null,
     validacaoGq:r.validacao_gq&&r.validacao_gq.em?r.validacao_gq:null,
+    conferenciaGq:r.conferencia_gq&&Array.isArray(r.conferencia_gq.itens)?r.conferencia_gq:null,
     obs:r.obs||"",status:(typeof r.status==="number"?r.status:1),
     hist:Array.isArray(r.hist)?r.hist:[],criadoEm:r.criado_em||"",atualizadoEm:r.atualizado_em||"",atualizadoPor:r.atualizado_por||null};
 }
@@ -69,14 +70,18 @@ const CAMPOS={envio:v=>String(v==null?"":v),carga:v=>String(v==null?"":v),galpao
   motivoAtraso:v=>v&&v.motivo?{motivo:String(v.motivo).slice(0,80),texto:String(v.texto||"").slice(0,200),em:String(v.em||""),por:v.por||null,porNome:v.porNome||""}:null,
   unidades:v=>(v===null||v===undefined||v==="")?null:(Number.isFinite(Number(v))&&Number(v)>=0?Math.round(Number(v)):null),
   itens:v=>v&&Array.isArray(v.lista)?{em:String(v.em||"").slice(0,10),lista:v.lista.slice(0,500).map(x=>({l:String(x.l||"").slice(0,10),sku:String(x.sku||"").slice(0,30),ped:Math.round(Number(x.ped)||0),aj:Math.round(Number(x.aj)||0),p:x.p==null?null:Math.ceil(Number(x.p)||0)}))}:null,
-  validacaoGq:v=>v&&v.em?{em:String(v.em),por:v.por||null,nome:String(v.nome||"").slice(0,80),obs:String(v.obs||"").slice(0,300)}:null,
+  validacaoGq:v=>v&&v.em?{em:String(v.em),por:v.por||null,nome:String(v.nome||"").slice(0,80),obs:String(v.obs||"").slice(0,500),...(v.res&&typeof v.res==="object"?{res:v.res}:{})}:null,
+  conferenciaGq:v=>{ if(!(v&&Array.isArray(v.itens))) return null; const dt=x=>/^\d{4}-\d{2}-\d{2}$/.test(String(x||""))?String(x):"", NC=["Avaria","Embalagem amassada","Palete quebrado","Palete tombado","Strech","Sujidades","Contaminação (fezes)","Outra"];
+    return {em:String(v.em||""),por:v.por||null,nome:String(v.nome||"").slice(0,80),email:String(v.email||"").slice(0,120),turno:/^[123]$/.test(String(v.turno||""))?String(v.turno):"",obs:String(v.obs||"").slice(0,500),
+    itens:v.itens.slice(0,400).map(it=>{const nc=Array.isArray(it.nc)?NC.filter(n=>it.nc.includes(n)):[]; return {sku:String(it.sku||"").slice(0,30),...(it.manual?{manual:true}:{}),...(nc.length?{nc}:{}),...(nc.includes("Outra")&&it.nco?{nco:String(it.nco).slice(0,80)}:{}),lotes:(Array.isArray(it.lotes)?it.lotes:[]).slice(0,20).map(l=>({v:dt(l.v),f:dt(l.f),lt:String(l.lt||"").slice(0,30),q:Number.isInteger(l.q)&&l.q>=0?l.q:null}))};})}; },
   obs:v=>String(v==null?"":v),status:v=>Number(v),hist:v=>Array.isArray(v)?v:[]};
 function linhaDe(d,completa){
   const o={};
-  Object.keys(CAMPOS).forEach(k=>{ if(Object.prototype.hasOwnProperty.call(d,k)) o[k]=CAMPOS[k](d[k]); else if(completa&&k!=="motivoAtraso"&&k!=="validacaoGq") o[k]=CAMPOS[k](k==="status"?1:undefined); });
+  Object.keys(CAMPOS).forEach(k=>{ if(Object.prototype.hasOwnProperty.call(d,k)) o[k]=CAMPOS[k](d[k]); else if(completa&&k!=="motivoAtraso"&&k!=="validacaoGq"&&k!=="conferenciaGq") o[k]=CAMPOS[k](k==="status"?1:undefined); });
   if("rfInfo" in o){o.rf_info=o.rfInfo;delete o.rfInfo;}
   if("motivoAtraso" in o){o.motivo_atraso=o.motivoAtraso;delete o.motivoAtraso;}
   if("validacaoGq" in o){o.validacao_gq=o.validacaoGq;delete o.validacaoGq;}
+  if("conferenciaGq" in o){o.conferencia_gq=o.conferenciaGq;delete o.conferenciaGq;}
   return o;
 }
 
@@ -323,7 +328,7 @@ const CAMPO_NOME={envio:"Envio",carga:"Carga",galpao:"Galpão",loja:"Loja destin
   tipo:"Tipo",descricao:"Descrição",solucao:"Solução",dia:"Dia",perfil:"Perfil",equipe:"Equipe",funcao:"Função",usuario:"Usuário",
   regraDias:"Dias úteis antes da agenda",rfDias:"R.F. antes do cronograma",atencaoDias:"Dias de atenção",feriadosExtras:"Feriados extras",
   equipes:"Equipes",funcoes:"Funções",lojas:"Lojas destino",galpoes:"Galpões",tiposOcorrencia:"Tipos de ocorrência",diario:"Resumo diário",semanal:"Relatório semanal",
-  pbr:"Paletes PBR",chep:"Paletes CHEP",rf_info:"R.F. informado",regraTerca:"Regra da terça",limite:"Limite de PBR",aviso:"Aviso de PBR",corte:"Data de corte",destinatarios:"Quem recebe",
+  pbr:"Paletes PBR",chep:"Paletes CHEP",rf_info:"R.F. informado",conferencia_gq:"Conferência G.Q",validacao_gq:"Validação G.Q",regraTerca:"Regra da terça",limite:"Limite de PBR",aviso:"Aviso de PBR",corte:"Data de corte",destinatarios:"Quem recebe",
   alertaEmail:"Alerta por e-mail",alertaTeams:"Alerta no Teams",teams:"Teams",teamsConfigurado:"Teams configurado"};
 const ALVO_NOME={carga:"Cargas",ocorrencia:"Ocorrências",paletes:"Paletes",perfil:"Usuários",regras:"Regras",cadastro:"Cadastro",emails:"E-mails e alertas"};
 const DIAS_SEM=["","segunda","terça","quarta","quinta","sexta","sábado","domingo"];
@@ -332,6 +337,7 @@ function valorTxt(campo,v){
   if(campo==="status"){const st=API().ST; return st&&st[v]?st[v].nome:String(v);}
   if(campo==="perfil") return PERFIL_NOME[v]||String(v);
   if(campo==="rf_info") return v&&v.em?"informado em "+dtHora(v.em):"—";
+  if(campo==="validacao_gq") return v&&v.em?"validada em "+dtHora(v.em)+(v.nome?" por "+v.nome:""):"—";
   if(typeof v==="boolean") return v?"sim":"não";
   if(["rot","agenda","dia"].includes(campo)) return brA(v);
   if(Array.isArray(v)) return v.map(x=>typeof x==="object"?(x.codigo?x.codigo+(x.nome?" "+x.nome:""):JSON.stringify(x)):String(x)).join(", ")||"—";
@@ -904,7 +910,9 @@ async function conectar(){
       carregarSkus();
       let skuT=null; sb.channel("skus").on("postgres_changes",{event:"*",schema:"public",table:"skus"},()=>{clearTimeout(skuT);skuT=setTimeout(carregarSkus,1500);}).subscribe();
       const salvarSkus=async lista=>{ for(let i=0;i<lista.length;i+=500){ const {error}=await sb.from("skus").upsert(lista.slice(i,i+500).map(x=>({sku:String(x.sku).slice(0,30),descricao:String(x.desc).slice(0,200)})),{onConflict:"sku"}); if(error) throw error; } await carregarSkus(); };
-      return {db:store.db,skus:()=>skus,salvarSkus,user,uid,nome:pf.usuario,perfil:nivel,master,nivel,nivelNome:PERFIL_NOME[nivel]||nivel,podeAlterar:pode,admin:master,pode:podeK,
+      const gqCarga=async n=>{ const {data,error}=await sb.from("cargas").select("id,carga,envio,galpao,loja,agenda,itens,validacao_gq,conferencia_gq").eq("carga",String(n)).limit(1); if(error) throw error; return (data||[])[0]||null; };
+      const gqArquivadas=async(de,ate)=>{ const {data,error}=await sb.from("cargas").select("*").not("arquivado_em","is",null).not("validacao_gq","is",null).gte("agenda",de).lte("agenda",ate).order("agenda",{ascending:false}).limit(300); if(error) throw error; return (data||[]).map(r=>({id:r.id,doc:docDe(r)})); };
+      return {db:store.db,skus:()=>skus,salvarSkus,gqCarga,gqArquivadas,user,uid,nome:pf.usuario,perfil:nivel,master,nivel,nivelNome:PERFIL_NOME[nivel]||nivel,podeAlterar:pode,admin:master,pode:podeK,
         equipe:pf.equipe||"",funcao:pf.funcao||"",aoVivo:store.aoVivo,email:(session.user&&session.user.email)||"",criadoEm:(session.user&&session.user.created_at)||"",
         trocarSenha:()=>trocarSenha(sb),
         sair:async()=>{try{await sb.auth.signOut();}catch(_){} try{localStorage.removeItem("painel-cargas-auth");}catch(_){} location.reload();}};
@@ -1181,10 +1189,53 @@ table.s{border-collapse:collapse;width:100%;font-size:14px}
 /* gaveta */
 .shade{position:fixed;inset:0;background:var(--shade);z-index:20}
 body:not(.tvmode) .shade{top:56px}
+body:not(.tvmode) .modal{top:56px}
 body:not(.tvmode) .drawer{top:56px!important}
 @media (max-width:640px){body:not(.tvmode) .drawer{top:auto!important;height:min(92vh,calc(100vh - 64px))}}
 .ini-gq a{color:inherit;font-weight:600;text-decoration:underline;text-underline-offset:3px}.ini-gq.forte a{color:#ffb4a8}.ini-gq a::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--warn);margin-right:8px}.ini-gq.forte a::before{background:var(--crit)}
-.veic{font-weight:600;white-space:nowrap}.veic.dois{color:var(--crit)}
+.veic{font-weight:600;white-space:nowrap}
+.gqacts{display:inline-flex;flex-wrap:wrap;gap:6px 12px;align-items:center}
+.gqexp{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:flex-end;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.gqexp label{display:grid;gap:2px;font-size:13px;color:var(--muted)}.gqexp input{font:inherit;font-size:15px;padding:6px 8px;border:1px solid var(--line-forte);border-radius:8px;background:var(--surface);color:var(--fg)}
+.gqexp .label{flex-basis:100%}
+.gqbusca{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}.gqbusca input{width:170px}
+.gqexp .small{flex-basis:100%}
+.gqtab .gqck{width:34px}.gqtab .gqck input{width:20px;height:20px}
+[data-gqxsel][aria-disabled="true"]{opacity:.55}
+.mbox.gqbox{width:min(860px,100%)}
+.gqsum{font-size:14px;padding:8px 12px;border-radius:10px;background:var(--hover)}
+.gqlist{display:grid;gap:10px;max-height:min(56vh,640px);overflow:auto;overscroll-behavior:contain;padding-right:2px}
+.gqit{border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:grid;gap:8px;background:var(--surface)}
+.gqit.cort{opacity:.7}
+.gqit header{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 14px;align-items:flex-start}
+.gqit header b.mono{font-size:16px}.gqdesc{font-weight:600}
+.gqst{font-size:13px;font-weight:600;text-align:right}
+.gqlote{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1.1fr) minmax(0,1fr) minmax(0,.9fr) auto;gap:6px 12px;align-items:end;padding:8px 10px;border-radius:10px;background:var(--bg)}
+.gqlote.ruim{background:color-mix(in srgb,var(--crit) 9%,var(--bg));outline:1px solid color-mix(in srgb,var(--crit) 40%,transparent)}
+.gqlote label{display:grid;gap:3px;font-size:12.5px;color:var(--muted)}
+.gqlote input{font:inherit;font-size:16px;padding:8px 10px;border:1px solid var(--line-forte);border-radius:8px;background:var(--surface);color:var(--fg);height:44px;box-sizing:border-box;width:100%}
+.gqlote input.inv{border-color:var(--crit)}
+.gqturno{border:0;margin:0;padding:0;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.gqturno legend{float:left;padding:0;margin-right:6px;font-weight:600;font-size:14px}
+.gqturno label{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 12px;border:1px solid var(--line-forte);border-radius:8px;cursor:pointer;font-size:14px;background:var(--surface)}
+.gqturno label:has(input:checked){border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);font-weight:600}
+.gqturno input{accent-color:var(--accent);margin:0}
+.gqnc summary{cursor:pointer;font-size:13.5px;color:var(--muted);min-height:32px;display:flex;align-items:center;gap:4px;list-style:none}.gqnc summary::-webkit-details-marker{display:none}
+.gqnc summary::before{content:'▸';display:inline-block;width:14px;color:var(--fg)}.gqnc[open] summary::before{content:'▾'}.gqnc summary:hover{color:var(--fg)}
+.gqnc summary b{color:var(--warn,#b26a00)}
+.gqnc .ops{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:6px;align-items:center}
+.gqnc .ops label{display:inline-flex;align-items:center;gap:6px;font-size:14px;min-height:34px;cursor:pointer}
+.gqnc .ops input[type=checkbox]{accent-color:var(--accent);width:18px;height:18px;margin:0}
+.gqnc .ops input[type=text]{font:inherit;font-size:16px;padding:6px 10px;border:1px solid var(--line-forte);border-radius:8px;background:var(--surface);color:var(--fg);width:min(260px,100%)}
+.gqncv{font-size:13.5px}
+.gqhist label{display:inline-flex;align-items:center;gap:8px}
+.gqarq{font-family:var(--mono);font-weight:700;font-size:15px}
+.gqlote .gqh{grid-column:1/-1;font-size:12.5px}.gqlote .opc{font-weight:400}
+.gqlote .x.sm{width:34px;height:34px;align-self:end}
+.gqmais{justify-self:start}
+.gqobs{display:grid;gap:4px;font-size:13px;font-weight:600}.gqobs textarea{font:inherit;font-size:15px;font-weight:400;padding:8px 10px;border:1px solid var(--line-forte);border-radius:8px;background:var(--surface);color:var(--fg)}
+.okt{color:var(--ok)}
+@media (max-width:640px){.gqlote{grid-template-columns:minmax(0,1fr) auto}.gqlote label{grid-column:1}.gqlote .x.sm{grid-column:2;grid-row:1}.gqlote .gqh{grid-column:1/-1}.gqst{text-align:left}.gqlist{max-height:none}.mbox.gqbox .mfoot{flex-wrap:wrap}.mbox.gqbox .mfoot .btn{flex:1 1 auto}}.veic.dois{color:var(--crit)}
 .cnum{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px}
 .conj{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:8px;font-size:15px;font-weight:600;color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);border:1px solid color-mix(in srgb,var(--accent) 40%,transparent)}
 .conj .lnk{font-size:15px;font-weight:700;color:inherit}
@@ -2337,9 +2388,9 @@ body .tvbar .btn.ghost{color:#fff!important;border-color:rgba(255,255,255,.4)!im
 <script id="main">
 (function(){
 /* ================= configuração ================= */
-const DEF_CFG={regraDias:3,rfDias:1,atencaoDias:2,feriadosExtras:[],regraTerca:true,veic:{truck:18,truckao:22,carreta:30}};
+const DEF_CFG={regraDias:3,rfDias:1,atencaoDias:2,feriadosExtras:[],regraTerca:true,veic:{truck:18,truckao:22,carreta:30},gqDias:90};
 function normVeic(v){v=v||{};const n=(x,d)=>{x=Math.round(Number(x));return Number.isFinite(x)&&x>0?x:d;};const t=n(v.truck,18),tk=Math.max(t,n(v.truckao,22)),c=Math.max(tk,n(v.carreta,30));return {truck:t,truckao:tk,carreta:c};}
-function normCfg(c){c=c||{};return {regraDias:Number(c.regraDias)||DEF_CFG.regraDias,rfDias:c.rfDias==null||c.rfDias===""?DEF_CFG.rfDias:Number(c.rfDias),atencaoDias:c.atencaoDias==null?DEF_CFG.atencaoDias:Number(c.atencaoDias),feriadosExtras:Array.isArray(c.feriadosExtras)?c.feriadosExtras:[],regraTerca:c.regraTerca!==false,veic:normVeic(c.veic)};}
+function normCfg(c){c=c||{};return {regraDias:Number(c.regraDias)||DEF_CFG.regraDias,rfDias:c.rfDias==null||c.rfDias===""?DEF_CFG.rfDias:Number(c.rfDias),atencaoDias:c.atencaoDias==null?DEF_CFG.atencaoDias:Number(c.atencaoDias),feriadosExtras:Array.isArray(c.feriadosExtras)?c.feriadosExtras:[],regraTerca:c.regraTerca!==false,veic:normVeic(c.veic),gqDias:Number(c.gqDias)>0?Math.round(Number(c.gqDias)):90};}
 const CORTE_PAL=()=>(window.PAINEL_EXT&&PAINEL_EXT.paletesCfg&&PAINEL_EXT.paletesCfg().corte)||"2026-11-08";
 let cfg={...DEF_CFG};
 const ST={
@@ -2476,7 +2527,7 @@ function calc(id,d,hoje){
   const hist=Array.isArray(d.hist)?d.hist:[];
   return {id,envio:String(d.envio||""),carga:String(d.carga||""),galpao:String(d.galpao||""),loja:String(d.loja==null?"":d.loja),rot:d.rot||"",agenda:d.agenda||"",volume:(typeof d.volume==="number"?d.volume:null),obs:d.obs||"",
     pbr:(typeof d.pbr==="number"?d.pbr:null),chep:(typeof d.chep==="number"?d.chep:null),rfInfo,terca,motivo:d.motivoAtraso&&d.motivoAtraso.motivo?d.motivoAtraso:null,unid:typeof d.unidades==="number"?d.unidades:null,itens:d.itens&&Array.isArray(d.itens.lista)?d.itens:null,
-    cod,codBD,hist,gq:d.validacaoGq&&d.validacaoGq.em?d.validacaoGq:null,atualizadoEm:d.atualizadoEm||"",atualizadoPor:d.atualizadoPor||null,
+    cod,codBD,hist,gq:d.validacaoGq&&d.validacaoGq.em?d.validacaoGq:null,conf:d.conferenciaGq&&Array.isArray(d.conferenciaGq.itens)?d.conferenciaGq:null,atualizadoEm:d.atualizadoEm||"",atualizadoPor:d.atualizadoPor||null,
     lim:lim==null?"":isoOf(lim),duLim,exp:ex==null?"":isoOf(ex),rf:rfDia,duAg,alerta,nivel,acao,key:rank*1e6+(ref==null?99999:ref)};
 }
 /* R.F.: dia em que foi informado (o dia escolhido na carga ou o dia em que marcou) */
@@ -2688,24 +2739,198 @@ let gqAberta=null;
 function gqPend(l){const hj=hojeIso();return l.filter(r=>(r.cod===3||r.cod===4)&&!r.gq).map(r=>({r,forte:!!(r.exp&&r.exp<=hj)}));}
 function gqForm(r){return `<form class="gqform" data-gqform="${esc(r.id)}"><label for="gqobs-${esc(r.id)}">Observação <span class="small">(opcional)</span></label><textarea id="gqobs-${esc(r.id)}" name="obs" maxlength="300" rows="2" placeholder="Ex.: etiqueta do palete 3 refeita na hora"></textarea>
   <div class="actions"><button class="btn sm" type="submit">Confirmar validação</button><button class="btn ghost sm" type="button" data-gqfecha>Cancelar</button><span class="small">Grava seu nome, a data e a hora.</span></div></form>`;}
+function gqResTxt(r){ const a=gqAnalise(r,gqMontar(r)); if(!a.n) return "sem itens";
+  const p=[`${a.ok} de ${a.n} itens ok`]; if(a.falta) p.push(`<span class="warnt">${a.falta} sem preenchimento</span>`); if(a.abaixo) p.push(`<span class="err">${a.abaixo} abaixo de ${gqDias()} dias</span>`); if(a.dif) p.push(`<span class="warnt">${a.dif} com diferença</span>`); if(a.nc) p.push(`<span class="warnt">${a.nc} com não conformidade</span>`); return p.join(" · "); }
 function gqCel(r){ const q=r.gq;
-  if(q) return `<span class="gqok">Validada</span> <span class="small">${dtHora(q.em)}${nomeDe(q.por)||q.nome?" · "+esc(nomeDe(q.por)||q.nome):""}</span>${q.obs?`<div class="small">Obs.: ${esc(q.obs)}</div>`:""}${souQualidade()&&q.por===meId?` <button class="lnk small" data-gqdesf="${esc(r.id)}">Desfazer</button>`:""}`;
-  return souQualidade()?`<button class="btn sm" data-gqabre="${esc(r.id)}">Validar</button>`:`<span class="small">pendente</span>`; }
+  if(q) return `<span class="gqok">Validada</span> <span class="small">${dtHora(q.em)}${nomeDe(q.por)||q.nome?" · "+esc(nomeDe(q.por)||q.nome):""}</span><div class="small">${gqResTxt(r)}</div>${q.obs?`<div class="small">Obs.: ${esc(q.obs)}</div>`:""}<div class="gqacts"><button class="lnk small" data-gqabre="${esc(r.id)}">Ver conferência</button><button class="lnk small" data-gqxls="${esc(r.id)}">Baixar Excel</button>${souQualidade()&&q.por===meId&&(r.cod===3||r.cod===4)?`<button class="lnk small" data-gqdesf="${esc(r.id)}">Desfazer validação</button>`:""}</div>`;
+  const rasc=r.conf?`<div class="small">Em conferência: ${gqResTxt(r)}</div>`:"";
+  return souQualidade()?`<button class="btn sm" data-gqabre="${esc(r.id)}">${r.conf?"Continuar conferência":"Conferir itens"}</button>${rasc}${r.conf?`<div class="gqacts"><button class="lnk small" data-gqxls="${esc(r.id)}">Baixar Excel</button></div>`:""}`:`<span class="small">pendente</span>${rasc}${r.conf?`<div class="gqacts"><button class="lnk small" data-gqabre="${esc(r.id)}">Ver conferência</button><button class="lnk small" data-gqxls="${esc(r.id)}">Baixar Excel</button></div>`:""}`; }
+function gqHistDados(){ const hj=hojeIso(); if(!gqH.de){gqH.de=isoDias(hj,-60); gqH.ate=hj;}
+  const de=gqH.de, ate=gqH.ate, chave=de+"|"+ate, precisaArq=de<isoDias(hj,-59);
+  if(precisaArq&&gqH.chave!==chave&&!gqH.carregando&&online&&online.gqArquivadas){ gqH.chave=chave; gqH.carregando=true; gqH.erro="";
+    online.gqArquivadas(de,ate).then(l=>{ gqH.arq=l.map(x=>{const r=calc(x.id,x.doc,hojeN()); r.arquivada=true; return r;}); gqH.arq.forEach(r=>gqExtra.set(r.id,r)); })
+      .catch(e=>{gqH.arq=[]; gqH.erro=erroTxt(e);}).finally(()=>{gqH.carregando=false; render();}); }
+  if(!precisaArq){ gqH.arq=[]; gqH.chave=""; }
+  const ok=r=>r.gq&&(r.cod===6||r.cod===5)&&(!lojaF||r.loja===lojaF)&&r.agenda&&r.agenda>=de&&r.agenda<=ate&&(!gqH.txt||String(r.carga).includes(gqH.txt)||String(r.envio||"").includes(gqH.txt));
+  const vistos=new Set(), l=[];
+  allRows.forEach(r=>{ if(ok(r)){vistos.add(r.id); l.push(r);} });
+  gqH.arq.forEach(r=>{ if(!vistos.has(r.id)&&ok(r)) l.push(r); });
+  l.sort((a,b)=>String(b.agenda).localeCompare(String(a.agenda))||String(a.carga).localeCompare(String(b.carga)));
+  return {l,precisaArq}; }
+function vGqHist(){ const {l,precisaArq}=gqHistDados(), mx=200, ver=l.slice(0,mx);
+  const tab=ver.length?`<div style="overflow-x:auto"><table class="s gqtab"><thead><tr><th class="gqck"><span class="sr-only">Marcar</span></th><th>Carga</th><th>Envio</th><th>Galpão</th><th>Loja</th><th>Agenda</th><th>Validação G.Q</th></tr></thead><tbody>
+    ${ver.map(r=>`<tr><td class="gqck"><input type="checkbox" data-gqck="${esc(r.id)}" ${gqSel.has(r.id)?"checked":""} aria-label="Marcar a carga ${esc(r.carga)} para o Excel"></td><td>${r.arquivada?`<span class="gqarq">${esc(r.carga)}</span> <span class="small">arquivada</span>`:cgBtn(r)}</td><td class="mono">${esc(r.envio)||"—"}</td><td>${esc(r.galpao)||"—"}</td><td>${esc(r.loja)||"—"}</td><td class="mono">${r.agenda?brA(r.agenda):"—"}</td><td>${gqCel(r)}</td></tr>`).join("")}
+    </tbody></table></div>`:`<p class="small" style="margin:0">${gqH.carregando?"Buscando cargas arquivadas…":"Nenhuma carga validada e entregue nesse período."}</p>`;
+  return `<section class="docs"><div class="dochd"><span class="label">Validadas e entregues · ${l.length}</span></div>
+    <form class="gqbusca gqhist" data-gqhist><label>Agenda de<input type="date" name="de" value="${esc(gqH.de)}" required></label><label>até<input type="date" name="ate" value="${esc(gqH.ate)}" required></label><label>Carga ou envio<input type="text" name="txt" inputmode="numeric" autocomplete="off" placeholder="Ex.: 13232777" value="${esc(gqH.txt)}"></label><button class="btn ghost sm" type="submit">Filtrar</button></form>
+    ${gqH.carregando&&ver.length?`<p class="small" role="status" style="margin:0">Buscando cargas arquivadas…</p>`:""}${gqH.erro?`<p class="err" role="alert" style="margin:0">${esc(gqH.erro)}</p>`:""}
+    ${tab}
+    ${l.length>mx?`<p class="small" style="margin:0">Mostrando ${mx} de ${l.length}. Diminua o período ou busque pelo número.</p>`:""}
+    <p class="small" style="margin:0">Só consulta: depois de entregue, a validação não pode ser desfeita. ${precisaArq?"Cargas entregues há mais de 60 dias vêm do arquivo.":"Para ver cargas mais antigas, aumente o período."} Cada carga fica guardada por 12 meses após a agenda.</p></section>`; }
 function vValidacao(){
   const hj=hojeIso(), l=rows.filter(r=>r.cod===3||r.cod===4).sort((a,b)=>(a.exp||"9999").localeCompare(b.exp||"9999")||String(a.carga).localeCompare(String(b.carga)));
   const pend=l.filter(r=>!r.gq), feitas=l.filter(r=>r.gq), forte=pend.filter(r=>r.exp&&r.exp<=hj);
   const q=souQualidade();
-  const tab=(lst,vazio)=>lst.length?`<div style="overflow-x:auto"><table class="s gqtab"><thead><tr><th>Carga</th><th>Envio</th><th>Galpão</th><th>Status</th><th>Expedição</th><th>Validação G.Q</th></tr></thead><tbody>
-    ${lst.map(r=>`<tr class="${!r.gq&&r.exp&&r.exp<=hj?"gqforte":""}"><td>${cgBtn(r)}</td><td class="mono">${esc(r.envio)||"—"}</td><td>${esc(r.galpao)||"—"}</td><td><span class="pill" style="${cv(r.cod)}">${ST[r.cod].nome}</span></td><td class="mono">${r.exp?br(r.exp)+" "+wdS(r.exp):"—"}${!r.gq&&r.exp&&r.exp<=hj?` <span class="etq crit">${r.exp<hj?"passou":"hoje"}</span>`:""}</td><td>${gqCel(r)}</td></tr>${q&&gqAberta===r.id?`<tr class="gqrow"><td colspan="6">${gqForm(r)}</td></tr>`:""}`).join("")}
+  const tab=(lst,vazio)=>lst.length?`<div style="overflow-x:auto"><table class="s gqtab"><thead><tr><th class="gqck"><span class="sr-only">Marcar</span></th><th>Carga</th><th>Envio</th><th>Galpão</th><th>Status</th><th>Expedição</th><th>Validação G.Q</th></tr></thead><tbody>
+    ${lst.map(r=>`<tr class="${!r.gq&&r.exp&&r.exp<=hj?"gqforte":""}"><td class="gqck">${r.gq||r.conf?`<input type="checkbox" data-gqck="${esc(r.id)}" ${gqSel.has(r.id)?"checked":""} aria-label="Marcar a carga ${esc(r.carga)} para o Excel">`:""}</td><td>${cgBtn(r)}</td><td class="mono">${esc(r.envio)||"—"}</td><td>${esc(r.galpao)||"—"}</td><td><span class="pill" style="${cv(r.cod)}">${ST[r.cod].nome}</span></td><td class="mono">${r.exp?br(r.exp)+" "+wdS(r.exp):"—"}${!r.gq&&r.exp&&r.exp<=hj?` <span class="etq crit">${r.exp<hj?"passou":"hoje"}</span>`:""}</td><td>${gqCel(r)}</td></tr>`).join("")}
     </tbody></table></div>`:`<p class="small" style="margin:0">${vazio}</p>`;
   return `<div class="in main" style="display:grid;gap:18px">
     ${q&&forte.length?`<div class="notice err" role="status"><b>${pl(forte.length,"carga sai","cargas saem")} até amanhã sem validação.</b> Valide antes da expedição.</div>`:""}
     ${q&&pend.length>forte.length?`<div class="notice" role="status"><b>${pl(pend.length-forte.length,"carga entrou","cargas entraram")} no cronograma e ${pend.length-forte.length===1?"aguarda":"aguardam"} validação.</b></div>`:""}
     ${q?"":`<p class="small" style="margin:0">Somente consulta. Quem valida é o time da Garantia da Qualidade (perfil Qualidade).</p>`}
+    <div class="gqexp"><span class="label">Baixar Excel da conferência</span>
+      <form class="gqbusca" data-gqbusca><label>Buscar carga (inclusive as antigas)<input type="text" name="carga" inputmode="numeric" autocomplete="off" placeholder="Ex.: 13232777" value="${esc(gqBuscaTxt)}"></label><button class="btn ghost sm" type="submit">Baixar Excel</button></form>
+      <button class="btn sm" type="button" data-gqxsel ${gqSel.size?"":"aria-disabled=\"true\""}>Baixar Excel das cargas marcadas${gqSel.size?` (${gqSel.size})`:""}</button>
+      <span class="small">Marque as cargas na lista, ou use o botão Baixar Excel de cada uma. Uma linha por item e validade.</span></div>
     <section class="docs"><div class="dochd"><span class="label">Aguardando validação · ${pend.length}</span></div>${tab(pend,"Nenhuma carga aguardando validação.")}</section>
     <section class="docs"><div class="dochd"><span class="label">Validadas · ${feitas.length}</span></div>${tab(feitas,"Nenhuma carga em produção validada ainda.")}</section>
+    ${vGqHist()}
   </div>`;
 }
+/* ---------- Conferência G.Q: validade e quantidade de cada item da carga ---------- */
+let gM=null, gqBuscaTxt=""; const gqSel=new Set();
+const gqExtra=new Map(); const gqRow=id=>allRows.find(x=>x.id===id)||gqExtra.get(id);
+const gqH={de:"",ate:"",txt:"",chave:"",arq:[],carregando:false,erro:""};
+const isoDias=(iso,n)=>{const d=new Date(iso+"T12:00:00"); d.setDate(d.getDate()+n); return d.toISOString().slice(0,10);};
+const gqDias=()=>Number(cfg.gqDias)||90;
+/* itens do WMS (aba Detail), somando linhas do mesmo SKU: quantidade = pedido + ajuste (corte); paletes = estimativa do WMS */
+function gqItensBase(r){ const lista=r.itens&&Array.isArray(r.itens.lista)?r.itens.lista:[]; const m=new Map();
+  lista.forEach(x=>{const k=String(x.sku); const o=m.get(k)||{sku:k,wms:0,pal:0}; o.wms+=(Number(x.ped)||0)+(Number(x.aj)||0); o.pal+=Number(x.p)||0; m.set(k,o);});
+  return [...m.values()]; }
+function gqMontar(r){ const salvo=r.conf&&Array.isArray(r.conf.itens)?r.conf.itens:[], porSku=new Map(salvo.map(i=>[String(i.sku),i]));
+  const lote=l=>({v:l&&l.v?String(l.v):"",f:l&&l.f?String(l.f):"",lt:l&&l.lt?String(l.lt):"",q:l&&l.q!=null&&l.q!==""?String(l.q):""});
+  const itens=gqItensBase(r).map(b=>{const sv=porSku.get(b.sku); porSku.delete(b.sku); return {sku:b.sku,wms:b.wms,pal:b.pal,nc:sv&&Array.isArray(sv.nc)?sv.nc.slice():[],nco:sv&&sv.nco?String(sv.nco):"",lotes:sv&&Array.isArray(sv.lotes)&&sv.lotes.length?sv.lotes.map(lote):[lote()]};});
+  porSku.forEach(sv=>itens.push({sku:String(sv.sku),wms:null,pal:null,manual:true,nc:Array.isArray(sv.nc)?sv.nc.slice():[],nco:sv.nco?String(sv.nco):"",lotes:Array.isArray(sv.lotes)&&sv.lotes.length?sv.lotes.map(lote):[lote()]}));
+  return itens; }
+/* situação de cada item: falta preencher, validade abaixo do mínimo (dias após a agenda), vencido, diferença da quantidade do WMS */
+function gqAnalise(r,itens){
+  const ag=r.agenda?dayOf(r.agenda):null, min=gqDias(), hj=hojeN(); let falta=0,abaixo=0,dif=0,cort=0,ok=0,qerr=0,nc=0;
+  const det=itens.map(it=>{ if(it.wms===0&&!it.manual){cort++; return {cortado:true,lotes:it.lotes.map(()=>({}))};}
+    let soma=0, f=false, ab=false;
+    const ls=it.lotes.map(l=>{const o={}; if(!l.v||l.q==="") {o.falta=true;f=true;}
+      if(l.v){const dv=dayOf(l.v); o.dias=ag!=null?dv-ag:null; if(dv<hj){o.vencido=true;ab=true;} else if(ag!=null&&dv-ag<min){o.abaixo=true;ab=true;}}
+      if(l.f){ if(l.v&&l.f>l.v) o.fabDepois=true; else if(dayOf(l.f)>hj) o.fabFut=true; }
+      if(l.q!==""){const n=Number(l.q); if(!Number.isInteger(n)||n<0){o.qerr=true;f=true;qerr++;} else soma+=n;}
+      return o;});
+    const d=it.wms!=null&&!f?soma-it.wms:null;
+    const temNc=!!(it.nc&&it.nc.length);
+    if(f) falta++; if(ab) abaixo++; if(d) dif++; if(temNc) nc++; if(!f&&!ab&&!d&&!temNc) ok++;
+    return {soma,dif:d,falta:f,abaixo:ab,nc:temNc,lotes:ls}; });
+  return {det,falta,abaixo,dif,cort,ok,qerr,nc,n:itens.length-cort}; }
+const GQ_NC=["Avaria","Embalagem amassada","Palete quebrado","Palete tombado","Strech","Sujidades","Contaminação (fezes)","Outra"];
+const gqNcTxt=it=>(it.nc||[]).map(n=>n==="Outra"?(it.nco?"Outra: "+it.nco:"Outra"):n).join("; ");
+const umaValidade=it=>it.pal!=null&&it.pal<=1&&!it.manual;
+function abrirGq(id){ const r=gqRow(id); if(!r) return;
+  const edita=souQualidade()&&!r.gq&&(r.cod===3||r.cod===4);
+  gM={id,itens:gqMontar(r),obs:(r.conf&&r.conf.obs)||"",turno:(r.conf&&r.conf.turno)?String(r.conf.turno):"",erro:"",fase:"edit",edita,sujo:false};
+  if(edita&&!gM.itens.length) gM.itens.push({sku:"",wms:null,pal:null,manual:true,nc:[],nco:"",lotes:[{v:"",f:"",lt:"",q:""}]});
+  renderGM(); setTimeout(()=>{const i=document.querySelector("#modal [data-gql]"); if(i&&edita) i.focus();},40); }
+function gqLoteHint(o){ let h=""; if(o.vencido) h=`<span class="err">Vencido</span>`; else if(o.abaixo) h=`<span class="err">${o.dias} dias após a agenda · faltam ${gqDias()-o.dias} para ${gqDias()}</span>`; else if(o.dias!=null) h=`<span class="small">${o.dias} dias após a agenda</span>`;
+  const fb=o.fabDepois?`<span class="err">fabricação depois da validade, confira as datas</span>`:o.fabFut?`<span class="err">fabricação depois de hoje, confira a data</span>`:"";
+  return [h,fb].filter(Boolean).join(" · "); }
+function gqItemSt(it,x){ if(x.cortado) return `<span class="small">cortado no WMS (0 un.)</span>`;
+  const p=[]; if(x.abaixo) p.push(`<span class="err">validade abaixo de ${gqDias()} dias</span>`); if(x.falta) p.push(`<span class="warnt">falta preencher</span>`);
+  if(x.dif) p.push(`<span class="warnt">${x.dif>0?"sobram "+fmtN(x.dif):"faltam "+fmtN(-x.dif)} un.</span>`);
+  if(x.nc) p.push(`<span class="warnt">não conformidade</span>`);
+  if(!p.length) p.push(it.wms!=null?`<span class="okt">✓ confere com o WMS</span>`:`<span class="okt">✓ preenchido</span>`); return p.join(" · "); }
+function gqSumTxt(a){ return `<b>${a.n}</b> ${a.n===1?"item":"itens"} · <span class="okt">${a.ok} ok</span>${a.falta?` · <span class="warnt">${a.falta} sem preenchimento</span>`:""}${a.abaixo?` · <span class="err">${a.abaixo} com validade abaixo de ${gqDias()} dias</span>`:""}${a.dif?` · <span class="warnt">${a.dif} com diferença</span>`:""}${a.nc?` · <span class="warnt">${a.nc} com não conformidade</span>`:""}${a.cort?` · ${a.cort} cortado${a.cort>1?"s":""} no WMS`:""}`; }
+function gqObsPede(a){ const m=[]; if(a.falta) m.push(pl(a.falta,"item sem preenchimento","itens sem preenchimento")); if(a.abaixo) m.push(pl(a.abaixo,`item com validade abaixo de ${gqDias()} dias`,`itens com validade abaixo de ${gqDias()} dias`)); return m; }
+function renderGM(){ const m=gM; if(!m) return; const r=gqRow(m.id); if(!r){gM=null;$("#modal").innerHTML="";return;}
+  const a=gqAnalise(r,m.itens), ed=m.edita&&m.fase!=="gravando", ag=r.agenda?dayOf(r.agenda):null, pede=gqObsPede(a);
+  const cards=m.itens.map((it,i)=>{const x=a.det[i], desc=it.sku?descSku(it.sku):"";
+    const lotes=it.lotes.map((l,j)=>{const o=x.lotes[j]||{}; return `<div class="gqlote ${o.abaixo||o.vencido?"ruim":""}">
+      <label><span>Fabricação <span class="opc">(opcional)</span></span>${ed?`<input type="date" data-gql="${i}:${j}:f" value="${esc(l.f)}" class="${o.fabDepois||o.fabFut?"inv":""}">`:`<b class="mono">${l.f?brA(l.f):"—"}</b>`}</label>
+      <label>Validade${it.lotes.length>1?" "+(j+1):""}${ed?`<input type="date" data-gql="${i}:${j}:v" value="${esc(l.v)}" class="${o.abaixo||o.vencido?"inv":""}">`:`<b class="mono">${l.v?brA(l.v):"—"}</b>`}</label>
+      <label><span>Lote <span class="opc">(opcional)</span></span>${ed?`<input type="text" maxlength="30" autocomplete="off" spellcheck="false" data-gql="${i}:${j}:lt" value="${esc(l.lt)}" placeholder="Ex.: L2406A">`:`<b class="mono">${l.lt?esc(l.lt):"—"}</b>`}</label>
+      <label>Quantidade (un.)${ed?`<input type="number" min="0" step="1" inputmode="numeric" data-gql="${i}:${j}:q" value="${esc(l.q)}" placeholder="contar">`:`<b class="mono">${l.q!==""?fmtN(Number(l.q)):"—"}</b>`}</label>
+      ${ed&&it.lotes.length>1?`<button class="x sm" type="button" data-gqrm="${i}:${j}" aria-label="Tirar esta validade">×</button>`:""}
+      <span class="gqh" id="gqh-${i}-${j}">${x.cortado?"":gqLoteHint(o)}</span></div>`;}).join("");
+    return `<article class="gqit ${x.cortado?"cort":""}">
+      <header><div>${it.manual&&ed?`<label class="small">PLU<input type="text" inputmode="numeric" data-gqsku="${i}" value="${esc(it.sku)}" placeholder="Código do item (PLU)" class="mono"></label>`:`<span class="small">PLU</span> <b class="mono">${esc(it.sku)}</b>`}${desc?` <span class="gqdesc">${esc(desc)}</span>`:""}
+        <div class="small">${it.wms!=null?`WMS: <b>${fmtN(it.wms)}</b> un.`:"item incluído na conferência"}${it.pal?` · ${fmtN(it.pal)} ${it.pal===1?"palete":"paletes"}`:""}${it.lotes.length>1&&!x.cortado?` · conferido: <b>${fmtN(x.soma)}</b> un.`:""}</div></div>
+        <span class="gqst" id="gqst-${i}">${gqItemSt(it,x)}</span></header>
+      ${x.cortado&&!it.lotes.some(l=>l.v||l.q!=="")?"":lotes}
+      ${ed&&!x.cortado&&!umaValidade(it)?`<button class="lnk small gqmais" type="button" data-gqmais="${i}">+ outra validade</button>`:""}
+      ${x.cortado?"":ed?`<details class="gqnc" ${it.nc.length?"open":""}><summary>Não conformidades encontradas e retrabalho solicitado <span class="opc">(opcional)</span><b id="gqncn-${i}">${it.nc.length?` · ${it.nc.length} ${it.nc.length===1?"marcada":"marcadas"}`:""}</b></summary>
+        <div class="ops">${GQ_NC.map(n=>`<label><input type="checkbox" data-gqnc="${i}" value="${esc(n)}" ${it.nc.includes(n)?"checked":""}>${esc(n)}</label>`).join("")}<input type="text" maxlength="80" autocomplete="off" data-gqnco="${i}" value="${esc(it.nco)}" placeholder="Qual outra não conformidade?" aria-label="Outra não conformidade" ${it.nc.includes("Outra")?"":"hidden"}></div></details>`
+        :it.nc.length?`<div class="gqncv"><span class="warnt">Não conformidades:</span> ${esc(gqNcTxt(it))}</div>`:""}
+    </article>`;}).join("");
+  const quem=r.gq?(nomeDe(r.gq.por)||r.gq.nome||""):"";
+  $("#modal").innerHTML=`<div class="modal"><div class="mbox gqbox" role="dialog" aria-modal="true" aria-labelledby="gqt"><div class="mw">
+    <div class="dhead"><div><span class="label">Conferência G.Q</span><h2 id="gqt">Carga ${esc(r.carga)}</h2><span class="small">${r.envio?"Envio "+esc(r.envio)+" · ":""}${r.galpao?"Galpão "+esc(r.galpao)+" · ":""}Agenda ${r.agenda?brA(r.agenda)+" "+wdS(r.agenda):"—"}${ag!=null?` · validade mínima: <b>${brA(isoOf(ag+gqDias()))}</b> (${gqDias()} dias após a agenda)`:""}</span></div><button class="x" data-gqx aria-label="Fechar">×</button></div>
+    ${r.gq?`<div class="notice" role="status"><b>Validada</b> em ${dtHora(r.gq.em)}${quem?" por "+esc(quem):""}.${r.cod!==3&&r.cod!==4?" A carga já foi entregue: a conferência fica só para consulta.":souQualidade()&&r.gq.por===meId?" Para mudar, use Desfazer validação.":""}</div>`:!m.edita?`<div class="notice" role="status">Somente consulta.${r.conf?" A Qualidade ainda está conferindo esta carga.":""}</div>`:""}
+    <fieldset class="gqturno" id="gqturno"><legend>Turno</legend>${ed?[1,2,3].map(n=>`<label><input type="radio" name="gqturno" value="${n}" data-gqturno ${m.turno===String(n)?"checked":""}>${n}º turno</label>`).join("")+`<span class="small">obrigatório para validar</span>`:`<b>${m.turno?m.turno+"º turno":"—"}</b>`}</fieldset>
+    <div class="gqsum" id="gqsum">${gqSumTxt(a)}</div>
+    <div class="gqlist">${cards||`<p class="small">Esta carga ainda não tem itens do WMS.</p>`}</div>
+    ${ed?`<button class="btn ghost sm" type="button" data-gqadd>+ Adicionar item</button>`:""}
+    <label class="gqobs">Observação da carga ${pede.length?`<span class="err" id="gqobsh">obrigatória: ${pede.join(" e ")}</span>`:`<span class="small" id="gqobsh">(opcional)</span>`}
+      ${ed?`<textarea id="gqobs" rows="2" maxlength="500" placeholder="Ex.: item 45964 cortado na separação; palete 3 trocado por validade maior">${esc(m.obs)}</textarea>`:`<p style="margin:2px 0 0">${m.obs?esc(m.obs):"—"}</p>`}</label>
+    ${m.erro?`<div class="notice err" role="alert">${esc(m.erro)}</div>`:""}
+    <div class="mfoot">${r.gq||r.conf?`<button class="btn ghost" data-gqxls="${esc(r.id)}">Baixar Excel</button>`:""}<span style="flex:1"></span>
+      ${ed||m.fase==="gravando"?`<button class="btn ghost" data-gqrasc ${m.fase==="gravando"?"disabled":""}>Salvar e continuar depois</button><button class="btn" data-gqok ${m.fase==="gravando"?"disabled":""}>${m.fase==="gravando"?"Salvando…":"Validar carga"}</button>`:`<button class="btn" data-gqx>Fechar</button>`}</div>
+  </div></div></div>`;
+}
+function gqAtualiza(i){ const m=gM; if(!m) return; const r=gqRow(m.id); const a=gqAnalise(r,m.itens);
+  const it=m.itens[i], x=a.det[i]; if(it&&x){ const st=$("#gqst-"+i); if(st) st.innerHTML=gqItemSt(it,x);
+    it.lotes.forEach((l,j)=>{const h=$(`#gqh-${i}-${j}`), o=x.lotes[j]||{}; if(h) h.innerHTML=x.cortado?"":gqLoteHint(o);
+      const inp=document.querySelector(`#modal [data-gql="${i}:${j}:v"]`); if(inp){inp.classList.toggle("inv",!!(o.abaixo||o.vencido)); inp.closest(".gqlote").classList.toggle("ruim",!!(o.abaixo||o.vencido));}
+      const fi=document.querySelector(`#modal [data-gql="${i}:${j}:f"]`); if(fi) fi.classList.toggle("inv",!!(o.fabDepois||o.fabFut));}); }
+  const su=$("#gqsum"); if(su) su.innerHTML=gqSumTxt(a);
+  const pede=gqObsPede(a), oh=$("#gqobsh"); if(oh){oh.className=pede.length?"err":"small"; oh.textContent=pede.length?"obrigatória: "+pede.join(" e "):"(opcional)";} }
+function gqPayload(){ return {itens:gM.itens.filter(it=>String(it.sku).trim()!=="").map(it=>{const nc=GQ_NC.filter(n=>(it.nc||[]).includes(n)); return {sku:String(it.sku).trim(),...(it.manual?{manual:true}:{}),...(nc.length?{nc}:{}),...(nc.includes("Outra")&&String(it.nco||"").trim()?{nco:String(it.nco).trim().slice(0,80)}:{}),lotes:it.lotes.map(l=>({v:l.v||"",f:l.f||"",lt:String(l.lt||"").trim().slice(0,30),q:l.q===""?null:Number(l.q)}))};}),
+  turno:gM.turno||"",obs:String(gM.obs||"").trim().slice(0,500),em:new Date().toISOString(),por:meId||null,nome:online?online.nome:"",email:online&&online.email?online.email:""}; }
+async function gqSalvar(validar,fechar){
+  const m=gM; if(!m||!m.edita) return; const r=allRows.find(x=>x.id===m.id), d=docs.get(m.id); if(!r||!d) return;
+  const a=gqAnalise(r,m.itens);
+  if(a.qerr){m.erro="Quantidade tem que ser um número inteiro (sem vírgula).";renderGM();return;}
+  if(validar&&!m.turno){m.erro="Escolha o turno antes de validar.";renderGM();const t=document.querySelector("#modal [data-gqturno]");if(t)t.focus();return;}
+  if(validar){ const pede=gqObsPede(a); if(pede.length&&String(m.obs||"").trim().length<5){m.erro=`Escreva na observação o motivo: ${pede.join(" e ")}.`;renderGM();const o=$("#gqobs");if(o)o.focus();return;}
+    if(!a.n){m.erro="Inclua pelo menos um item.";renderGM();return;} }
+  m.fase="gravando"; if(!fechar) renderGM();
+  const now=new Date().toISOString(), conf=gqPayload(), patch={conferenciaGq:conf,atualizadoEm:now,atualizadoPor:meId||null};
+  if(validar){ const res={itens:a.n,ok:a.ok,falta:a.falta,abaixo:a.abaixo,dif:a.dif,nc:a.nc,turno:conf.turno};
+    patch.validacaoGq={em:now,por:meId||null,nome:online?online.nome:"",obs:conf.obs,res};
+    patch.hist=(d.hist||[]).concat([{tipo:"gq",de:false,para:true,obs:conf.obs,res,em:hojeIso(),reg:now,por:meId||null,origem:"painel"}]); }
+  try{ await db.collection("cargas").doc(m.id).update(patch); marcarSujo(true); gM=null; $("#modal").innerHTML="";
+    if(validar) mostraDesfazer(`Carga ${r.carga} validada: ${a.ok} de ${a.n} itens ok${a.abaixo?`, ${a.abaixo} abaixo de ${gqDias()} dias`:""}.`,()=>desfazerGq(r.id,true));
+    else setToast(`Conferência da carga ${r.carga} salva. Dá para continuar depois.`); }
+  catch(e){ if(gM){gM.fase="edit";gM.erro=erroTxt(e);renderGM();} else setToast(erroTxt(e),true); }
+  render(); if(openId===r.id) renderDrawerInfo();
+}
+function gqFechar(){ if(!gM) return; if(gM.fase==="gravando") return; if(gM.edita&&gM.sujo){gqSalvar(false,true);return;} gM=null; $("#modal").innerHTML=""; }
+/* Excel: uma linha por item e validade */
+const isoLoc=t=>{const d=new Date(t);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");};
+const horaLoc=t=>{const d=new Date(t);return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0");};
+/* lst = [{r, conf, v}] */
+async function gqExcel(lst,nome){
+  if(!lst.length){ setToast("Nenhuma carga com conferência para baixar.",true); return; }
+  try{ setToast("Preparando o Excel…"); await garantirXLSX(); }catch(e){ setToast(e.message,true); return; }
+  const cab=["DATA DA VALIDAÇÃO","HORA","VALIDADO POR","SITUAÇÃO","CARGA","ENVIO","GALPÃO","LOJA","AGENDA","PLU","DESCRIÇÃO","PALETES (WMS)","QTD WMS (UN.)","VALIDADE","LOTE","DIAS APÓS A AGENDA",`ABAIXO DE ${gqDias()} DIAS`,"QUANTIDADE CONFERIDA (UN.)","TOTAL CONFERIDO DO ITEM","DIFERENÇA DO ITEM","OBSERVAÇÃO DA CARGA","TURNO","E-MAIL","DATA DE FABRICAÇÃO","NÃO CONFORMIDADES ENCONTRADAS E SOLICITADO RETRABALHO"];
+  const aoa=[cab];
+  lst.slice().sort((a,b)=>String(a.r.carga).localeCompare(String(b.r.carga))).forEach(x=>{
+    const r={...x.r,conf:x.conf}, itens=gqMontar(r), an=gqAnalise(r,itens), v=x.v, ag=r.agenda?dayOf(r.agenda):null;
+    itens.forEach((it,i)=>{ const dt=an.det[i]; it.lotes.forEach(l=>{ const dv=l.v?dayOf(l.v):null, dias=dv!=null&&ag!=null?dv-ag:"";
+      aoa.push([v?D12(isoLoc(v.em)):"",v?horaLoc(v.em):"",v?(nomeDe(v.por)||v.nome||""):"",v?"VALIDADA":"EM CONFERÊNCIA",num(r.carga),num(r.envio||""),r.galpao||"",num(r.loja||""),D12(r.agenda||""),num(it.sku),descSku(it.sku),it.pal==null?"":it.pal,it.wms==null?"":it.wms,
+        l.v?D12(l.v):"",l.lt||"",dias,dt.cortado?"":dias===""?"":dias<gqDias()?"SIM":"NÃO",l.q===""?"":Number(l.q),dt.cortado?"":dt.soma,dt.dif==null?"":dt.dif,(x.conf&&x.conf.obs)||(v&&v.obs)||"",
+        x.conf&&x.conf.turno?x.conf.turno+"º turno":"",(x.conf&&x.conf.email)||"",l.f?D12(l.f):"",gqNcTxt(it)]); }); }); });
+  const ws=XLSX.utils.aoa_to_sheet(aoa,{cellDates:true,dateNF:"dd/mm/yyyy"});
+  ws["!cols"]=[12,7,20,15,11,11,8,7,11,11,34,9,11,11,12,10,10,13,13,11,40,10,28,12,40].map(w=>({wch:w})); ws["!autofilter"]={ref:`A1:Y${aoa.length}`};
+  const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,"VALIDAÇÃO G.Q");
+  await salvarXlsx(wb,nome);
+}
+const gqDe=r=>({r,conf:r.conf,v:r.gq});
+function gqExcelCarga(id){ const r=gqRow(id); if(!r) return; gqExcel([gqDe(r)],`validacao_gq_carga_${r.carga}.xlsx`); }
+function gqExcelSel(){ const l=[...gqSel].map(gqRow).filter(r=>r&&(r.gq||r.conf));
+  if(!l.length){ setToast("Marque na lista as cargas que quer no Excel.",true); return; }
+  gqExcel(l.map(gqDe),l.length===1?`validacao_gq_carga_${l[0].carga}.xlsx`:`validacao_gq_${l.length}_cargas_${stamp()}.xlsx`); }
+/* busca pelo número: primeiro nas cargas da tela, depois no banco (inclui as arquivadas) */
+async function gqExcelBusca(txt){ const n=String(txt||"").replace(/\D/g,""); gqBuscaTxt=n;
+  if(!n){ setToast("Digite o número da carga.",true); return; }
+  const r=allRows.find(x=>String(x.carga)===n);
+  if(r&&(r.gq||r.conf)){ gqExcelCarga(r.id); return; }
+  let x=null; try{ x=online&&online.gqCarga?await online.gqCarga(n):null; }catch(e){ setToast(erroTxt(e),true); return; }
+  if(!x||!(x.validacao_gq||x.conferencia_gq)){ setToast(`A carga ${n} não tem conferência G.Q registrada.`,true); return; }
+  gqExcel([{r:{id:x.id,carga:x.carga,envio:x.envio||"",galpao:x.galpao||"",loja:x.loja||"",agenda:x.agenda?String(x.agenda).slice(0,10):"",itens:x.itens},conf:x.conferencia_gq,v:x.validacao_gq&&x.validacao_gq.em?x.validacao_gq:null}],`validacao_gq_carga_${n}.xlsx`); }
 async function salvarGq(id,obs){
   const d=docs.get(id); if(!d) return; const now=new Date().toISOString();
   const v={em:now,por:meId||null,nome:online?online.nome:"",obs:String(obs||"").trim().slice(0,300)};
@@ -2715,7 +2940,8 @@ async function salvarGq(id,obs){
   render(); if(openId===id) renderDrawerInfo();
 }
 async function desfazerGq(id,semAviso){
-  const d=docs.get(id); if(!d||!d.validacaoGq) return; const now=new Date().toISOString();
+  const d=docs.get(id); if(!d||!d.validacaoGq) return;
+  const rr=allRows.find(x=>x.id===id); if(!semAviso&&rr&&rr.cod!==3&&rr.cod!==4){ setToast("Depois de entregue, a validação fica só para consulta.",true); return; } const now=new Date().toISOString();
   try{ await db.collection("cargas").doc(id).update({validacaoGq:null,hist:(d.hist||[]).concat([{tipo:"gq",de:true,para:false,em:hojeIso(),reg:now,por:meId||null,origem:"painel"}]),atualizadoEm:now,atualizadoPor:meId||null});
     marcarSujo(true); if(!semAviso) setToast(`Validação da carga ${d.carga} desfeita.`); }
   catch(e){ setToast(erroTxt(e),true); }
@@ -3328,10 +3554,11 @@ function gqBox(r){
   if(!online||r.cod===0) return "";
   const q=r.gq, pode=souQualidade();
   const quem=q?(nomeDe(q.por)||q.nome||""):"";
-  return `<section class="docs gq ${q?"ok":""}"><div class="dochd"><span class="label">Validação G.Q</span>${pode&&!q&&(r.cod===3||r.cod===4)?`<button class="btn sm" data-gqabre="${esc(r.id)}">Validar</button>`:""}${pode&&q&&(q.por===meId)?`<button class="btn ghost sm" data-gqdesf="${esc(r.id)}">Desfazer validação</button>`:""}</div>
-    ${q?`<p style="margin:0"><b class="gqok">Validada</b> em ${dtHora(q.em)}${quem?" por "+esc(quem):""}</p>${q.obs?`<p class="small" style="margin:0">Obs.: ${esc(q.obs)}</p>`:""}`
-      :`<p class="small" style="margin:0">${r.cod===1?"A Qualidade valida depois que a carga entra em produção.":"Validação G.Q pendente."}</p>`}
-    ${pode&&gqAberta===r.id?gqForm(r):""}</section>`;
+  const temItens=gqMontar(r).length>0;
+  return `<section class="docs gq ${q?"ok":""}"><div class="dochd"><span class="label">Validação G.Q</span><span class="gqacts">${pode&&!q&&(r.cod===3||r.cod===4)?`<button class="btn sm" data-gqabre="${esc(r.id)}">${r.conf?"Continuar conferência":"Conferir itens"}</button>`:""}${(q||r.conf)&&!(pode&&!q)?`<button class="btn ghost sm" data-gqabre="${esc(r.id)}">Ver conferência</button>`:""}${q||r.conf?`<button class="btn ghost sm" data-gqxls="${esc(r.id)}">Baixar Excel</button>`:""}${pode&&q&&(q.por===meId)&&(r.cod===3||r.cod===4)?`<button class="btn ghost sm" data-gqdesf="${esc(r.id)}">Desfazer validação</button>`:""}</span></div>
+    ${q?`<p style="margin:0"><b class="gqok">Validada</b> em ${dtHora(q.em)}${quem?" por "+esc(quem):""}</p>`:`<p class="small" style="margin:0">${r.cod===1?"A Qualidade valida depois que a carga entra em produção.":r.conf?"Em conferência (ainda não validada).":"Validação G.Q pendente."}</p>`}
+    ${(q||r.conf)&&temItens?`<p class="small" style="margin:0">${gqResTxt(r)}</p>`:""}
+    ${q&&q.obs?`<p class="small" style="margin:0">Obs.: ${esc(q.obs)}</p>`:""}</section>`;
 }
 /* Detalhes da carga: itens (SKU) vindos da aba Detail do relatório do WMS */
 function detalhesCarga(r){
@@ -3458,7 +3685,7 @@ function renderComentarios(soLista){
 }
 if(typeof window!=="undefined") window.addEventListener("painel-comentarios",e=>{const id=e.detail; comCache.delete(id); if(openId===id) carregarComentarios(id);});
 /* ---- mudança de status: completa a etapa automática que ainda não foi gravada e, ao cancelar, guarda e limpa os dados ---- */
-const CAMPOS_CANCEL=["envio","agenda","pbr","chep","rfInfo","motivoAtraso","validacaoGq"];
+const CAMPOS_CANCEL=["envio","agenda","pbr","chep","rfInfo","motivoAtraso","validacaoGq"]; /* a conferência G.Q (itens) fica na carga */
 function histAuto(d,r,now){ /* etapas que o painel já mostra (data do cronograma, dia da agenda) mas o banco ainda não tem */
   const s0=typeof d.status==="number"?d.status:1, n=s0===2?1:s0===5?4:s0, out=[];
   if(!r||r.cod===n&&n===s0) return out;
@@ -4071,7 +4298,7 @@ function lerRegras(wb,topo){
   return r;
 }
 function diffRegras(rg){ // o que a planilha muda nas regras atuais
-  if(!rg) return null; const n={veic:{...cfg.veic},regraDias:cfg.regraDias,rfDias:cfg.rfDias,atencaoDias:cfg.atencaoDias,regraTerca:cfg.regraTerca,feriadosExtras:(cfg.feriadosExtras||[]).slice().sort()}; const t=[];
+  if(!rg) return null; const n={veic:{...cfg.veic},gqDias:cfg.gqDias,regraDias:cfg.regraDias,rfDias:cfg.rfDias,atencaoDias:cfg.atencaoDias,regraTerca:cfg.regraTerca,feriadosExtras:(cfg.feriadosExtras||[]).slice().sort()}; const t=[];
   if(rg.regraTerca!=null&&rg.regraTerca!==cfg.regraTerca){t.push(rg.regraTerca?"liga a regra da terça (cronograma até sábado)":"desliga a regra da terça");n.regraTerca=rg.regraTerca;}
   if(rg.regraDias!=null&&rg.regraDias!==cfg.regraDias){t.push(`regra de ${cfg.regraDias} para ${pl(rg.regraDias,"dia útil","dias úteis")} antes da agenda`);n.regraDias=rg.regraDias;}
   if(false&&rg.rfDias!=null&&rg.rfDias!==cfg.rfDias){t.push(`informar R.F. de ${cfg.rfDias} para ${pl(rg.rfDias,"dia útil","dias úteis")} antes do cronograma`);n.rfDias=rg.rfDias;}
@@ -4331,6 +4558,7 @@ function renderCfg(){
     <div class="dhead"><div><span class="label">Regras do painel</span><h2>Prazos e feriados</h2><span class="small">${modoLocal?"Ficam salvas neste navegador e vão junto na planilha ao clicar em Baixar base.":"Valem para toda a equipe. Só quem edita o painel pode mudar."}</span></div><button class="x" data-mclose="1" aria-label="Fechar">×</button></div>
     <div class="fgrid"><label>Dias úteis antes da agenda para entrar no cronograma<input type="number" id="cfreg" min="1" max="20" value="${esc(c.regraDias)}"></label>
     <label>Aviso de R.F. pendente quando faltam até (dias úteis) para o cronograma<input type="number" id="cfat" min="0" max="10" value="${esc(c.atencaoDias)}"></label></div>
+    <label>Validade mínima dos itens (dias após a agenda)<input type="number" id="cfgq" min="1" max="999" value="${esc(c.gqDias||90)}"></label>
     <fieldset class="fset veicset"><legend class="label">Veículo do envio (paletes)</legend><div class="fgrid fg3">
       <label>Truck até<input type="number" id="cfvt" min="1" max="99" value="${esc(c.veic.truck)}"></label>
       <label>Truckão até<input type="number" id="cfvk" min="1" max="99" value="${esc(c.veic.truckao)}"></label>
@@ -4354,12 +4582,13 @@ async function mudarRegra(delta,campo){
 }
 async function salvarCfg(){
   const reg=parseInt($("#cfreg").value,10), at=parseInt($("#cfat").value,10), rfd=cfg.rfDias;
-  const vt=parseInt($("#cfvt").value,10), vk=parseInt($("#cfvk").value,10), vc=parseInt($("#cfvc").value,10);
+  const vt=parseInt($("#cfvt").value,10), vk=parseInt($("#cfvk").value,10), vc=parseInt($("#cfvc").value,10), gqd=parseInt($("#cfgq").value,10);
+  if(!(gqd>=1&&gqd<=999)){$("#cfmsg").textContent="Validade mínima: informe um número de dias (1 a 999).";return;}
   if(!(vt>=1&&vk>vt&&vc>vk&&vc<=99)){$("#cfmsg").textContent="Veículo: use números crescentes (Truck < Truckão < Carreta).";return;}
   const linhas=$("#cffer").value.split(/\n|;|,/).map(s=>s.trim()).filter(Boolean); const fer=[]; const bad=[];
   linhas.forEach(s=>{const m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);if(m)fer.push(iso(+m[3],+m[2],+m[1]));else bad.push(s);});
   if(!(reg>=1&&reg<=20)||!(at>=0&&at<=10)||!(rfd>=0&&rfd<=10)||bad.length){$("#cfmsg").textContent=bad.length?"Data inválida: "+bad[0]:"Confira os números.";return;}
-  try{ await db.doc("config/geral").set({veic:{truck:vt,truckao:vk,carreta:vc},regraDias:reg,rfDias:rfd,atencaoDias:at,regraTerca:!!($("#cfter")&&$("#cfter").checked),feriadosExtras:[...new Set(fer)].sort(),atualizadoEm:new Date().toISOString(),atualizadoPor:meId||null}); cfgOpen=false; renderCfg(); marcarSujo(true); setToast(modoLocal?"Regras salvas. Clique em Baixar base para levar as regras na planilha.":"Regras salvas para toda a equipe."); }
+  try{ await db.doc("config/geral").set({veic:{truck:vt,truckao:vk,carreta:vc},gqDias:gqd,regraDias:reg,rfDias:rfd,atencaoDias:at,regraTerca:!!($("#cfter")&&$("#cfter").checked),feriadosExtras:[...new Set(fer)].sort(),atualizadoEm:new Date().toISOString(),atualizadoPor:meId||null}); cfgOpen=false; renderCfg(); marcarSujo(true); setToast(modoLocal?"Regras salvas. Clique em Baixar base para levar as regras na planilha.":"Regras salvas para toda a equipe."); }
   catch(e){ $("#cfmsg").textContent=erroTxt(e); }
 }
 
@@ -4399,8 +4628,18 @@ document.addEventListener("click",e=>{
   const lj=t.closest("[data-loja]"); if(lj){lojaF=lojaF===lj.dataset.loja?"":lj.dataset.loja;render();return;}
   const op=t.closest("[data-open]"); if(op){abrir(op.dataset.open);return;}
   const adv=t.closest("[data-adv]"); if(adv){avancar(adv.dataset.adv);return;}
-  const gqa=t.closest("[data-gqabre]"); if(gqa){gqAberta=gqa.dataset.gqabre; if(openId) renderDrawerInfo(); if(view()==="validacao") render(); setTimeout(()=>{const x=document.getElementById("gqobs-"+gqAberta);if(x)x.focus();},30); return;}
-  if(t.closest("[data-gqfecha]")){gqAberta=null; if(openId) renderDrawerInfo(); if(view()==="validacao") render(); return;}
+  const gqa=t.closest("[data-gqabre]"); if(gqa){abrirGq(gqa.dataset.gqabre);return;}
+  if(gM){
+    if(t.closest("[data-gqx]")){gqFechar();return;}
+    if(t.closest("[data-gqok]")){gqSalvar(true);return;}
+    if(t.closest("[data-gqrasc]")){gqSalvar(false);return;}
+    const gm=t.closest("[data-gqmais]"); if(gm){const i=Number(gm.dataset.gqmais); gM.itens[i].lotes.push({v:"",f:"",lt:"",q:""}); gM.sujo=true; renderGM(); const n=document.querySelector(`#modal [data-gql="${i}:${gM.itens[i].lotes.length-1}:v"]`); if(n) n.focus(); return;}
+    const gr=t.closest("[data-gqrm]"); if(gr){const [i,j]=gr.dataset.gqrm.split(":").map(Number); gM.itens[i].lotes.splice(j,1); gM.sujo=true; renderGM(); return;}
+    if(t.closest("[data-gqadd]")){gM.itens.push({sku:"",wms:null,pal:null,manual:true,nc:[],nco:"",lotes:[{v:"",f:"",lt:"",q:""}]}); gM.sujo=true; renderGM(); const n=document.querySelector(`#modal [data-gqsku="${gM.itens.length-1}"]`); if(n) n.focus(); return;}
+    if(t.classList&&t.classList.contains("modal")){gqFechar();return;}
+  }
+  const gqx=t.closest("[data-gqxls]"); if(gqx){gqExcelCarga(gqx.dataset.gqxls);return;}
+  if(t.closest("[data-gqxsel]")){gqExcelSel();return;}
   const gqd=t.closest("[data-gqdesf]"); if(gqd){desfazerGq(gqd.dataset.gqdesf);return;}
   const dcc=t.closest("[data-desfcanc]"); if(dcc){desfazerCancel(dcc.dataset.desfcanc);return;}
   const vz=t.closest("[data-visao]"); if(vz){visao=vz.dataset.visao;try{localStorage.setItem("painel-visao",visao);}catch(_){}render();return;}
@@ -4456,7 +4695,7 @@ document.addEventListener("click",e=>{
   if(t.closest("#ddelno")){dConfirmDel=false;renderDrawer();return;}
   if(t.closest("#ddel2")){excluir();return;}
   if(t.closest("#impok")){gravarImp();return;}
-  if(t.closest("#cfg")){cfgOpen=true;cfgDraft={veic:{...cfg.veic},regraDias:cfg.regraDias,rfDias:cfg.rfDias,atencaoDias:cfg.atencaoDias,regraTerca:cfg.regraTerca,fer:(cfg.feriadosExtras||[]).map(brA).join("\n")};renderCfg();return;}
+  if(t.closest("#cfg")){cfgOpen=true;cfgDraft={veic:{...cfg.veic},gqDias:cfg.gqDias,regraDias:cfg.regraDias,rfDias:cfg.rfDias,atencaoDias:cfg.atencaoDias,regraTerca:cfg.regraTerca,fer:(cfg.feriadosExtras||[]).map(brA).join("\n")};renderCfg();return;}
   if(t.closest("#cfsave")){salvarCfg();return;}
   const rgb=t.closest("[data-regra]"); if(rgb&&!rgb.disabled){mudarRegra(Number(rgb.dataset.regra),"regraDias");return;}
   const rfb=t.closest("[data-rf]"); if(rfb&&!rfb.disabled){mudarRegra(Number(rfb.dataset.rf),"rfDias");return;}
@@ -4464,6 +4703,10 @@ document.addEventListener("click",e=>{
 document.addEventListener("submit",e=>{
   const f=e.target;
   if(f.dataset&&f.dataset.gqform){e.preventDefault(); const b=f.querySelector("button[type=submit]"); if(b){b.disabled=true;b.textContent="Salvando…";} salvarGq(f.dataset.gqform,f.obs.value); return;}
+  if(f.matches&&f.matches("[data-gqhist]")){e.preventDefault(); const de=f.de.value, ate=f.ate.value;
+    if(!de||!ate||de>ate){ setToast("Confira o período: a data inicial tem que ser antes da final.",true); return; }
+    gqH.de=de; gqH.ate=ate; gqH.txt=String(f.txt.value||"").replace(/\D/g,""); render(); return;}
+  if(f.matches&&f.matches("[data-gqbusca]")){e.preventDefault(); gqExcelBusca(f.carga.value); return;}
   if(f.dataset&&f.dataset.motform){e.preventDefault(); const mo=f.motivo.value, tx=f.texto.value.trim(); const m=$("#dmmsg");
     if(mo==="Outro"&&!tx){if(m)m.textContent="Descreva o motivo no campo Detalhe."; f.texto.focus(); return;}
     salvarMotivo(f.dataset.motform,mo,tx); return;}
@@ -4473,6 +4716,7 @@ document.addEventListener("submit",e=>{
     PAINEL_EXT.comentar(r,tx).then(()=>{comCache.delete(id); renderComentarios(); carregarComentarios(id);}).catch(err=>{b.disabled=false;b.textContent="Comentar";if(m)m.textContent=erroTxt(err);}); return;}
 });
 document.addEventListener("change",e=>{
+  if(e.target.dataset&&e.target.dataset.gqck){const id=e.target.dataset.gqck; if(e.target.checked) gqSel.add(id); else gqSel.delete(id); const b=document.querySelector("[data-gqxsel]"); if(b){b.textContent="Baixar Excel das cargas marcadas"+(gqSel.size?` (${gqSel.size})`:""); if(gqSel.size) b.removeAttribute("aria-disabled"); else b.setAttribute("aria-disabled","true");} return;}
   const t=e.target;
   if(t.id==="arq"&&t.files&&t.files[0]){carregar(t.files[0]);return;}
   if(t.dataset&&t.dataset.sel){t.checked?sel.add(t.dataset.sel):sel.delete(t.dataset.sel);render();return;}
@@ -4501,13 +4745,21 @@ document.addEventListener("input",e=>{
     if(mudou&&(v.length===8||agM._ja)){const ja=doEnvio(v.length===8?v:""); agM._ja=ja.length>0; if(ja.length&&!agM.agenda) agM.agenda=ja[0].agenda;
       agM.marc=new Set([...agM.marc].filter(id=>{const r=allRows.find(x=>x.id===id);return r&&!r.envio;}).concat(ja.map(r=>r.id))); renderAgM(); const i=$("#agen"); i.focus(); i.setSelectionRange(v.length,v.length);} else {const h=$("#agenh"); if(h) h.innerHTML=v&&v.length<8?`<span class="err">O envio tem 8 números (faltam ${8-v.length}).</span>`:"";} return;}
   if(t.dataset&&t.dataset.pbk&&pbM){pbM.v[t.dataset.pbid][t.dataset.pbk]=t.value; pbAtualizaLinha(t.dataset.pbid); return;}
+  if(gM&&t.dataset&&t.dataset.gql){const [i,j,k]=t.dataset.gql.split(":"); gM.itens[+i].lotes[+j][k]=t.value; gM.sujo=true; gM.erro=""; gqAtualiza(+i); return;}
+  if(gM&&t.dataset&&t.dataset.gqsku!=null){gM.itens[+t.dataset.gqsku].sku=t.value.replace(/\s/g,""); gM.sujo=true; return;}
+  if(gM&&t.id==="gqobs"){gM.obs=t.value; gM.sujo=true; return;}
+  if(gM&&t.dataset&&t.dataset.gqturno!=null){gM.turno=t.value; gM.sujo=true; gM.erro=""; return;}
+  if(gM&&t.dataset&&t.dataset.gqnc!=null){const i=+t.dataset.gqnc, it=gM.itens[i], v=t.value; it.nc=(it.nc||[]).filter(x=>x!==v); if(t.checked) it.nc.push(v); it.nc=GQ_NC.filter(n=>it.nc.includes(n)); gM.sujo=true;
+    if(v==="Outra"){const o=document.querySelector(`#modal [data-gqnco="${i}"]`); if(o){o.hidden=!t.checked; if(t.checked) o.focus();}}
+    const c=$("#gqncn-"+i); if(c) c.textContent=it.nc.length?` · ${it.nc.length} ${it.nc.length===1?"marcada":"marcadas"}`:""; gqAtualiza(i); return;}
+  if(gM&&t.dataset&&t.dataset.gqnco!=null){gM.itens[+t.dataset.gqnco].nco=t.value; gM.sujo=true; return;}
   if(!dForm&&t.id!=="busca"&&t.id!=="ben") return;
   const map={dem:"em",den:"envio",dag:"agenda",dga:"galpao",dlj:"loja",dro:"rot",dvo:"volume",dpb:"pbr",dch:"chep",dob:"obs"};
   if(map[t.id]&&dForm){dForm[map[t.id]]=t.value;return;}
   if(t.id==="ben"){bulkEnvio=t.value;return;}
   if(t.id==="busca"){busca=t.value;clearTimeout(buscaT);buscaT=setTimeout(()=>{const pos=($("#busca")||{}).selectionStart;render();const b=$("#busca");if(b){b.focus();try{b.setSelectionRange(pos,pos);}catch(_){}}},180);}
 });
-document.addEventListener("keydown",e=>{if(e.key==="Escape"){if(agM&&agM.fase!=="gravando"){agM=null;$("#modal").innerHTML="";}else if(pbM&&pbM.fase!=="gravando"){pbM=null;$("#modal").innerHTML="";}else if(imp&&imp.fase!=="gravando"){imp=null;$("#modal").innerHTML="";}else if(cfgOpen){cfgOpen=false;renderCfg();}else if($("#txtcopia")){$("#modal").innerHTML="";}else if(openId)fechar();else if(view()==="tv"){sairTV();}else if(document.querySelector("details.mais[open]")){document.querySelectorAll("details.mais[open]").forEach(d=>d.open=false);}else if(menuAberto){menuAberto=false;guardaMenu();document.body.classList.add("sem-anim");render();requestAnimationFrame(()=>requestAnimationFrame(()=>document.body.classList.remove("sem-anim")));const b=$("#menubtn");if(b)b.focus();}}});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&gM){gqFechar();return;} if(e.key==="Escape"){if(agM&&agM.fase!=="gravando"){agM=null;$("#modal").innerHTML="";}else if(pbM&&pbM.fase!=="gravando"){pbM=null;$("#modal").innerHTML="";}else if(imp&&imp.fase!=="gravando"){imp=null;$("#modal").innerHTML="";}else if(cfgOpen){cfgOpen=false;renderCfg();}else if($("#txtcopia")){$("#modal").innerHTML="";}else if(openId)fechar();else if(view()==="tv"){sairTV();}else if(document.querySelector("details.mais[open]")){document.querySelectorAll("details.mais[open]").forEach(d=>d.open=false);}else if(menuAberto){menuAberto=false;guardaMenu();document.body.classList.add("sem-anim");render();requestAnimationFrame(()=>requestAnimationFrame(()=>document.body.classList.remove("sem-anim")));const b=$("#menubtn");if(b)b.focus();}}});
 function focoEnvio(env){const cal=document.querySelector(".cal,.mcal");if(!cal)return;
   document.querySelectorAll(".cc.hl").forEach(x=>x.classList.remove("hl"));
   if(!env){cal.classList.remove("foco");return;}
@@ -4553,7 +4805,7 @@ document.addEventListener("keydown",e=>{if(tourI>=0&&e.key==="Escape"){e.stopPro
 
 /* ================= ponte com as abas online ================= */
 window.PAINEL_API={ST,cargas:()=>allRows,busca:()=>busca,rerender:()=>{if(!openId)render();else{render();}},toast:(t,e)=>setToast(t,e),cfg:()=>cfg,
-  abrirRegras:()=>{cfgOpen=true;cfgDraft={veic:{...cfg.veic},regraDias:cfg.regraDias,rfDias:cfg.rfDias,atencaoDias:cfg.atencaoDias,regraTerca:cfg.regraTerca,fer:(cfg.feriadosExtras||[]).map(brA).join("\n")};renderCfg();}};
+  abrirRegras:()=>{cfgOpen=true;cfgDraft={veic:{...cfg.veic},gqDias:cfg.gqDias,regraDias:cfg.regraDias,rfDias:cfg.rfDias,atencaoDias:cfg.atencaoDias,regraTerca:cfg.regraTerca,fer:(cfg.feriadosExtras||[]).map(brA).join("\n")};renderCfg();}};
 
 /* ================= inicialização ================= */
 async function iniciar(){
