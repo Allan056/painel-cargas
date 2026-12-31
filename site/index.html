@@ -2435,6 +2435,8 @@ function resumoCol(list){const c=new Map();list.forEach(r=>{if(r.nivel==="ok"||r
   return [...c.entries()].sort((a,b)=>({crit:0,high:1,warn:2}[a[1].nivel]-{crit:0,high:1,warn:2}[b[1].nivel])).map(([k,x])=>`<span class="colal" style="--ac:var(${AL[x.nivel]})">${x.n} ${esc(k.toLowerCase())}</span>`).join("");}
 let cfgOpen=false, cfgDraft=null, salvandoRegra=false;
 let rows=[], allRows=[], lastVis=[], lastSig=null, lastMeta=null, lastCfg=null;
+/* as cargas só aparecem (e as etapas automáticas só são gravadas) depois que as Regras chegam do banco: antes disso o painel calcularia os prazos com o padrão de fábrica */
+let cargasOk=false, cfgPronto=false, cfgFalhou=false; const marcaLoaded=()=>{loaded=cargasOk&&(cfgPronto||!online);};
 const names={}; const askedNames=new Set();
 let tema="claro"; try{const t=localStorage.getItem("painel-tema2");if(t)tema=t;}catch(e){}
 const TEMAS=["claro","sol","escuro"], TEMA_NOME={claro:"Claro",sol:"Sol",escuro:"Escuro"}; if(!TEMAS.includes(tema)) tema="claro";
@@ -2726,7 +2728,7 @@ function render(){
 /* ---------- etapas automáticas: grava no banco o que o painel já mostra (Em produção na data do cronograma, Entregue no dia da agenda) ---------- */
 let autoT=0, autoRodando=false; const autoFeito=new Set();
 function autoEtapas(){
-  if(!online||!loaded||retrato||autoRodando||!canWrite||!podeP("etapa")) return;
+  if(!online||!loaded||!cfgPronto||cfgFalhou||retrato||autoRodando||!canWrite||!podeP("etapa")) return;
   if(Date.now()-autoT<120000) return; autoT=Date.now();
   const now=new Date().toISOString();
   const alvo=allRows.filter(r=>{const d=docs.get(r.id); if(!d||autoFeito.has(r.id)) return false; const s0=typeof d.status==="number"?d.status:1; return s0!==0&&s0!==r.cod&&histAuto(d,r,now).length>0;});
@@ -4839,12 +4841,12 @@ async function iniciar(){
   db.collection("cargas").onSnapshot(snap=>{
     const m=new Map(); snap.docs.forEach(d=>{if(d.exists)m.set(d.id,d.data());});
     const sig=JSON.stringify([...m.entries()]); const eraLoaded=loaded;
-    if(!snap.metadata||!snap.metadata.fromCache){loaded=true;slow=false;clearTimeout(timer);} else if(m.size) loaded=true;
+    if(!snap.metadata||!snap.metadata.fromCache){cargasOk=true;marcaLoaded();if(loaded){slow=false;clearTimeout(timer);}} else if(m.size){cargasOk=true;marcaLoaded();}
     if(sig===lastSig&&eraLoaded===loaded) return; lastSig=sig; docs=m;
     render();
   },err=>{clearTimeout(timer);loadErr="A conexão com os dados foi interrompida. Recarregue a página.";render();});
   db.doc("meta/base").onSnapshot(s=>{const n=s.exists?s.data():null;const k=JSON.stringify(n);if(k===lastMeta)return;lastMeta=k;meta=n;render();},()=>{});
-  db.doc("config/geral").onSnapshot(s=>{const c=s.exists?s.data():{};const k=JSON.stringify(c);if(k===lastCfg)return;lastCfg=k;cfg=normCfg(c);ferCache={};render();},()=>{});
+  db.doc("config/geral").onSnapshot(s=>{const c=s.exists?s.data():{};const k=JSON.stringify(c);const era=loaded;cfgPronto=true;marcaLoaded();if(loaded&&!era){slow=false;clearTimeout(timer);}if(k===lastCfg&&era===loaded)return;lastCfg=k;cfg=normCfg(c);ferCache={};render();},()=>{cfgPronto=true;cfgFalhou=true;marcaLoaded();render();});
 }
 render(); iniciar();
 setInterval(()=>{ if(!openId&&!imp&&!cfgOpen) render(); }, 30*60*1000);
