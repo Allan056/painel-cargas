@@ -2936,11 +2936,18 @@ async function salvarGq(id,obs){
   catch(e){ setToast(erroTxt(e),true); }
   render(); if(openId===id) renderDrawerInfo();
 }
+function pedirDesfazerGq(id){ const d=docs.get(id); if(!d||!d.validacaoGq) return;
+  $("#modal").innerHTML=`<div class="modal"><div class="mbox" role="alertdialog" aria-modal="true" aria-labelledby="gqdt" aria-describedby="gqdd" style="width:min(480px,100%)"><div class="mw">
+    <h2 id="gqdt" style="margin:0 0 8px;font-size:20px">Desfazer a validação da carga ${esc(d.carga)}?</h2>
+    <p id="gqdd" style="margin:0 0 16px">A validação e tudo o que foi preenchido na conferência (turno, observação, validades, lotes e não conformidades) serão apagados. A carga volta para “Conferir itens”. Os dados não poderão ser recuperados.</p>
+    <div class="mfoot"><span style="flex:1"></span><button class="btn ghost" data-gqdesfx>Cancelar</button><button class="btn danger" data-gqdesfok="${esc(id)}">Desfazer e apagar</button></div></div></div></div>`;
+  setTimeout(()=>{const b=document.querySelector("#modal [data-gqdesfx]"); if(b) b.focus();},30); }
 async function desfazerGq(id,semAviso){
   const d=docs.get(id); if(!d||!d.validacaoGq) return;
   const rr=allRows.find(x=>x.id===id); if(!semAviso&&rr&&rr.cod!==3&&rr.cod!==4){ setToast("Depois de entregue, a validação fica só para consulta.",true); return; } const now=new Date().toISOString();
-  try{ await db.collection("cargas").doc(id).update({validacaoGq:null,hist:(d.hist||[]).concat([{tipo:"gq",de:true,para:false,em:hojeIso(),reg:now,por:meId||null,origem:"painel"}]),atualizadoEm:now,atualizadoPor:meId||null});
-    marcarSujo(true); if(!semAviso) setToast(`Validação da carga ${d.carga} desfeita.`); }
+  const apaga=!semAviso;
+  try{ await db.collection("cargas").doc(id).update({validacaoGq:null,...(apaga?{conferenciaGq:null}:{}),hist:(d.hist||[]).concat([{tipo:"gq",de:true,para:false,em:hojeIso(),reg:now,por:meId||null,origem:"painel",...(apaga?{apagou:true}:{})}]),atualizadoEm:now,atualizadoPor:meId||null});
+    marcarSujo(true); if(apaga) setToast(`Validação da carga ${d.carga} desfeita e conferência apagada.`); }
   catch(e){ setToast(erroTxt(e),true); }
   render(); if(openId===id) renderDrawerInfo();
 }
@@ -4637,7 +4644,9 @@ document.addEventListener("click",e=>{
   }
   const gqx=t.closest("[data-gqxls]"); if(gqx){gqExcelCarga(gqx.dataset.gqxls);return;}
   if(t.closest("[data-gqxsel]")){gqExcelSel();return;}
-  const gqd=t.closest("[data-gqdesf]"); if(gqd){desfazerGq(gqd.dataset.gqdesf);return;}
+  const gqd=t.closest("[data-gqdesf]"); if(gqd){pedirDesfazerGq(gqd.dataset.gqdesf);return;}
+  const gqdk=t.closest("[data-gqdesfok]"); if(gqdk){const id=gqdk.dataset.gqdesfok; $("#modal").innerHTML=""; desfazerGq(id);return;}
+  if(t.closest("[data-gqdesfx]")||(t.classList&&t.classList.contains("modal")&&document.querySelector("#modal [data-gqdesfx]"))){$("#modal").innerHTML="";return;}
   const dcc=t.closest("[data-desfcanc]"); if(dcc){desfazerCancel(dcc.dataset.desfcanc);return;}
   const vz=t.closest("[data-visao]"); if(vz){visao=vz.dataset.visao;try{localStorage.setItem("painel-visao",visao);}catch(_){}render();return;}
   const cl=t.closest("[data-col]"); if(cl){const k=cl.dataset.col; colsAbertas.has(k)?colsAbertas.delete(k):colsAbertas.add(k); guardaCols(); render(); return;}
@@ -4758,7 +4767,7 @@ document.addEventListener("input",e=>{
   if(t.id==="ben"){bulkEnvio=t.value;return;}
   if(t.id==="busca"){busca=t.value;clearTimeout(buscaT);buscaT=setTimeout(()=>{const pos=($("#busca")||{}).selectionStart;render();const b=$("#busca");if(b){b.focus();try{b.setSelectionRange(pos,pos);}catch(_){}}},180);}
 });
-document.addEventListener("keydown",e=>{if(e.key==="Escape"&&gM){gqFechar();return;} if(e.key==="Escape"){if(agM&&agM.fase!=="gravando"){agM=null;$("#modal").innerHTML="";}else if(pbM&&pbM.fase!=="gravando"){pbM=null;$("#modal").innerHTML="";}else if(imp&&imp.fase!=="gravando"){imp=null;$("#modal").innerHTML="";}else if(cfgOpen){cfgOpen=false;renderCfg();}else if($("#txtcopia")){$("#modal").innerHTML="";}else if(openId)fechar();else if(view()==="tv"){sairTV();}else if(document.querySelector("details.mais[open]")){document.querySelectorAll("details.mais[open]").forEach(d=>d.open=false);}else if(menuAberto){menuAberto=false;guardaMenu();document.body.classList.add("sem-anim");render();requestAnimationFrame(()=>requestAnimationFrame(()=>document.body.classList.remove("sem-anim")));const b=$("#menubtn");if(b)b.focus();}}});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&gM){gqFechar();return;} if(e.key==="Escape"&&document.querySelector("#modal [data-gqdesfx]")){$("#modal").innerHTML="";return;} if(e.key==="Escape"){if(agM&&agM.fase!=="gravando"){agM=null;$("#modal").innerHTML="";}else if(pbM&&pbM.fase!=="gravando"){pbM=null;$("#modal").innerHTML="";}else if(imp&&imp.fase!=="gravando"){imp=null;$("#modal").innerHTML="";}else if(cfgOpen){cfgOpen=false;renderCfg();}else if($("#txtcopia")){$("#modal").innerHTML="";}else if(openId)fechar();else if(view()==="tv"){sairTV();}else if(document.querySelector("details.mais[open]")){document.querySelectorAll("details.mais[open]").forEach(d=>d.open=false);}else if(menuAberto){menuAberto=false;guardaMenu();document.body.classList.add("sem-anim");render();requestAnimationFrame(()=>requestAnimationFrame(()=>document.body.classList.remove("sem-anim")));const b=$("#menubtn");if(b)b.focus();}}});
 function focoEnvio(env){const cal=document.querySelector(".cal,.mcal");if(!cal)return;
   document.querySelectorAll(".cc.hl").forEach(x=>x.classList.remove("hl"));
   if(!env){cal.classList.remove("foco");return;}
