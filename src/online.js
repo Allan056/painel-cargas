@@ -58,7 +58,7 @@ const CAMPOS={envio:v=>String(v==null?"":v),carga:v=>String(v==null?"":v),galpao
   validacaoGq:v=>v&&v.em?{em:String(v.em),por:v.por||null,nome:String(v.nome||"").slice(0,80),obs:String(v.obs||"").slice(0,500),...(v.res&&typeof v.res==="object"?{res:v.res}:{})}:null,
   conferenciaGq:v=>{ if(!(v&&Array.isArray(v.itens))) return null; const dt=x=>/^\d{4}-\d{2}-\d{2}$/.test(String(x||""))?String(x):"", NC=["Avaria","Embalagem amassada","Palete quebrado","Palete tombado","Strech","Sujidades","Contaminação (fezes)","Outra"];
     return {em:String(v.em||""),por:v.por||null,nome:String(v.nome||"").slice(0,80),email:String(v.email||"").slice(0,120),turno:/^[123]$/.test(String(v.turno||""))?String(v.turno):"",obs:String(v.obs||"").slice(0,500),
-    itens:v.itens.slice(0,400).map(it=>{const nc=Array.isArray(it.nc)?NC.filter(n=>it.nc.includes(n)):[]; return {sku:String(it.sku||"").slice(0,30),...(it.manual?{manual:true}:{}),...(nc.length?{nc}:{}),...(nc.includes("Outra")&&it.nco?{nco:String(it.nco).slice(0,80)}:{}),lotes:(Array.isArray(it.lotes)?it.lotes:[]).slice(0,20).map(l=>({v:dt(l.v),f:dt(l.f),lt:String(l.lt||"").slice(0,30),q:Number.isInteger(l.q)&&l.q>=0?l.q:null}))};})}; },
+    itens:v.itens.slice(0,400).map(it=>{const nc=Array.isArray(it.nc)?NC.filter(n=>it.nc.includes(n)):[]; return {sku:String(it.sku||"").slice(0,30),...(it.manual?{manual:true}:{}),...(nc.length?{nc}:{}),...(nc.includes("Outra")&&it.nco?{nco:String(it.nco).slice(0,80)}:{}),lotes:(Array.isArray(it.lotes)?it.lotes:[]).slice(0,20).map(l=>({v:l.ind===true?"":dt(l.v),...(l.ind===true?{ind:true}:{}),f:dt(l.f),lt:String(l.lt||"").slice(0,30)}))};})}; },
   obs:v=>String(v==null?"":v),status:v=>Number(v),hist:v=>Array.isArray(v)?v:[]};
 function linhaDe(d,completa){
   const o={};
